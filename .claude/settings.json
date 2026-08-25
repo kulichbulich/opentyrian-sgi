@@ -1,9 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(/media/kulich/data/Emulation/SGI/SGI_GCC/irix-gcc/irix-gcc65n32-cross/bin/mips-sgi-irix6n32-gcc -mabi=64 -mips3 -O2 -o /tmp/abi64.bin /tmp/abi64.c -L/media/kulich/data/Emulation/SGI/SGI_GCC/irix-gcc/irix-gcc65n32-cross/sysroot/usr/lib64)",
-      "Bash(ps -eo pid,etimes,args)",
-      "Bash(awk '{printf \"pid=%s  uptime=%ss  cmd=%s %s %s\\\\n\", $1, $2, $3, $4, $5}')"
-    ]
-  }
-}

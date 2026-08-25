@@ -23,6 +23,8 @@
 # the first time someone commits there and forgets to regenerate.
 /patches/
 
-# Per-machine tool permissions: absolute paths that differ per checkout.
-# .claude/settings.json is shared; the .local.json beside it is not.
-/.claude/settings.local.json
+# Per-machine tool configuration. Not shared: it accumulates permission entries
+# as commands get approved, so it changes constantly and for reasons that have
+# nothing to do with the project -- which, among other things, kept `make
+# release` refusing to run on an otherwise clean tree.
+/.claude/
