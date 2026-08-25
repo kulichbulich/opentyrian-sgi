@@ -237,6 +237,7 @@ over upstream `a6deda6`, one logical fix each:
 | A2 | return a pixel *format*, not a pixel *type*, for depth-8 indexed visuals |
 | A5 | do not select a visual whose pixel format SDL cannot name |
 | A6 | stop discarding screens whose display mode is indexed |
+| A7 | legacy (non-EWMH) fullscreen: undecorate and move/resize, instead of a reparent the WM answers by unmapping the window |
 | A4 | writable colormap for PseudoColor + push the surface palette |
 | B | startup diagnostics for the visual/pixel-format path |
 | C1 | cast signal handlers for IRIX's unprototyped `sa_handler` type |

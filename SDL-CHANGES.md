@@ -3,7 +3,7 @@
 Every modification this port relies on in SDL2, and why it exists.
 
 **Why this file exists.** The changes themselves live in the
-`external/sdl2-irix` submodule as nine commits on branch `irix-opentyrian`, one
+`external/sdl2-irix` submodule as ten commits on branch `irix-opentyrian`, one
 logical fix each, and `git diff upstream/main...irix-opentyrian` will always tell
 you exactly what they are. What a diff *cannot* tell you is that A2, A4, A5 and
 A6 are one chain rather than four independent fixes, that each was hidden behind
@@ -34,6 +34,7 @@ submodule root.
 | A4 | `video/x11/SDL_x11window.{c,h}`, `SDL_x11framebuffer.c` | writable colormap for PseudoColor + push the surface palette when it changes | 8-bit |
 | A5 | `video/x11/SDL_x11modes.c` | do not select a visual SDL cannot name | 8-bit |
 | A6 | `video/x11/SDL_x11modes.c` | stop discarding screens whose mode is indexed | 8-bit |
+| A7 | `video/x11/SDL_x11window.{c,h}` | legacy fullscreen: undecorate and move/resize, instead of a reparent the WM answers by unmapping the window | fullscreen under a non-EWMH WM |
 | B | `video/x11/*`, `video/SDL_video.c` | startup diagnostics, not fixes — see §B | debugging |
 | C1 | `events/SDL_quit.c` | cast signal handlers for IRIX's unprototyped `sa_handler` | any build on IRIX |
 | C2 | `stdlib/SDL_getenv.c` | guard `unsetenv()` with `#if defined(HAVE_UNSETENV)` | any build on IRIX |
@@ -59,10 +60,16 @@ is required on every display depth and on real hardware — it was the cause of
 every unexplained freeze in this port. **A1 is required to build.**
 
 **Commit order matters and is not the numeric order.** The branch runs
-A1, A3, A2, A5, A6, A4, B, C1, C2: infrastructure first, then the bug that
+A1, A3, A2, A5, A6, A4, B, C1, C2, A7: infrastructure first, then the bug that
 affects everything, then the 8-bit chain in the order each uncovered the next,
 then the non-fixes. Keep that shape when rebasing — it is what makes the chain
-legible, and B stays at the tip so the diagnostics can be dropped in one step.
+legible, and B stays ahead of C1/C2 so the diagnostics can be dropped in one
+step. A7 came last in time and sits at the tip; it touches none of the others.
+
+**A7 is not part of that chain** and is not about 8-bit either: it is fullscreen
+under any window manager that does not advertise `_NET_WM_STATE`, which on this
+target means 4Dwm. Like everything else here it was committed only after it had
+run on the real machine — two earlier attempts had not, and both were wrong.
 
 **Generic versus IRIX-specific.** A2, A4 and A5 are generic X11 backend bugs and
 are the real upstream candidates; C1 and C2 are IRIX-only and belong to nobody
@@ -276,6 +283,126 @@ Note this also documents a distinction worth remembering: the **display mode**
 format and the **window surface** format are not the same thing, which is why
 `compat/sgi_sdl_hooks.c` deliberately reads the window surface rather than
 `SDL_GetWindowPixelFormat()`.
+
+### A7 — legacy fullscreen resizes the window instead of only centring it
+
+`src/video/x11/SDL_x11window.c`, `X11_BeginWindowFullscreenLegacy()` and
+`X11_EndWindowFullscreenLegacy()`. **In the working tree, not yet committed** —
+this port does not commit until a change has run on a real machine.
+
+4Dwm is not EWMH-aware, so `videodata->net_wm` is false and
+`X11_SetWindowFullscreen()` takes its legacy path: create an override-redirect
+black window covering the display, then reparent the real window into it. That
+path predates `SDL_WINDOW_FULLSCREEN_DESKTOP` and left the window at its old
+size:
+
+```c
+    /* Center actual window within our cover-the-screen window. */
+    X11_XReparentWindow(display, data->xwindow, data->fswindow,
+                    (rect.w - window->w) / 2, (rect.h - window->h) / 2);
+```
+
+Meanwhile `SDL_UpdateFullscreenMode()` in `SDL_video.c` goes on to send
+`SDL_WINDOWEVENT_RESIZED` with the *fullscreen mode* dimensions. So `window->w/h`
+became the size of the display while the drawable stayed as it was, and
+everything that follows from `window->w` was wrong with it: `SDL_GetWindowSize()`,
+and the framebuffer `X11_CreateWindowFramebuffer()` allocates. Anything drawn
+outside the old rectangle was then silently clipped by the X server. For a
+centred picture — the game's `SCALE_CENTER` — what reaches the screen is a corner
+sliver, which reads as a black screen.
+
+**Nothing corrected it afterwards, and that part is worth remembering.** The
+`ConfigureNotify` handler in `SDL_x11events.c` compares against
+`data->last_xconfigure`, not against `window->w`:
+
+```c
+    if (xevent.xconfigure.width  != data->last_xconfigure.width ||
+        xevent.xconfigure.height != data->last_xconfigure.height) {
+        SDL_SendWindowEvent(data->window, SDL_WINDOWEVENT_RESIZED, ...);
+    }
+```
+
+A reparent's ConfigureNotify carries unchanged width and height, so it matched
+the previous one and no corrective event was ever generated. A self-healing
+mechanism keyed off the wrong reference is worse than none: it looks like it
+should have worked.
+
+**Two attempts failed before this one, both the same way, and the history is
+the useful part.** The first kept the cover window and only made the resize
+work. From the O2:
+
+```
+video: geometry -- SDL window 1264x800, X drawable 1280x1024 at (0,112) UNMAPPED;
+       ... path 'texture + RenderCopy'   *** SDL AND X DISAGREE ***
+```
+
+The resize had taken — the drawable really was 1280×1024 — and the screen was
+still black, because the window was **UNMAPPED**. The reparent takes the window
+out of 4Dwm's frame, 4Dwm sees the `ReparentNotify`, concludes the window is no
+longer its business, and unmaps it, after the `MapNotify` this function waits
+for has already arrived. Nothing notices, and the game draws every frame into a
+window that is not on screen.
+
+The second withdrew the window properly (`XWithdrawWindow`, whose synthetic
+`UnmapNotify` to the root is ICCCM's way of telling the WM to stop managing it)
+and made the window itself **override-redirect**, on the theory that a window
+the WM does not manage cannot be interfered with. It came out `UNMAPPED` too,
+and the reason is worth writing down: **override-redirect stops the server from
+*redirecting* map and configure requests to the window manager; it does not stop
+the window manager from calling `XUnmapWindow` on a window whose ID it still
+has.** The WM finishes the withdraw it was asked for — unmap client, reparent to
+root, drop `WM_STATE` — some milliseconds later, by which time the window has
+been mapped fullscreen, and its unmap lands on top of that map.
+
+Both are negotiations with the window manager and both were lost. **So this
+version does not negotiate.** It never unmaps, never reparents and never touches
+override-redirect: it drops the decoration hint (`_MOTIF_WM_HINTS`, which 4Dwm
+being Motif-based is exactly what it reads) and asks for a move and a resize.
+That is the least a WM can be asked for and the only part of the exchange that
+has ever worked here.
+
+The failure mode is the point. If 4Dwm ignores a decoration change on a mapped
+window, the picture comes out offset by the frame rather than not at all — a
+result you can see and measure. After two invisible failures that property is
+worth more than elegance.
+
+**Clamping was the second thing that log exposed, and it was never a fullscreen
+problem:** `SDL window 1280x800, X drawable 1264x800` in an ordinary window.
+4Dwm reserves screen edge for the frame, so a 1280-wide request on a 1280-wide
+desktop comes back 16 px short and a 1280-wide picture quietly loses a strip.
+Undecorated, the frame is the client and the size asked for is the size given.
+
+**The Map/UnmapNotify events have to be consumed, and that is correctness rather
+than tidiness.** The original code consumed the same two and the reason is not
+obvious: SDL turns `UnmapNotify` into `SDL_WINDOWEVENT_HIDDEN`, and
+`SDL_OnWindowHidden()` calls `SDL_UpdateFullscreenMode(window, SDL_FALSE)`. Left
+in the queue, an unmap would undo the fullscreen being established and the map
+after it would redo it, forever. Nothing here unmaps deliberately any more, but
+a WM rebuilding its frame may, so `X11_DrainMapEvents()` stays — using `XSync`
+plus *non-blocking* `XCheckIfEvent` rather than the blocking `XIfEvent` the
+original used, because an event that never comes would otherwise hang the game.
+`ConfigureNotify` is deliberately **not** drained: SDL needs it to learn the size
+the window actually ended up.
+
+`X11_GetDisplayBounds()` returns the fullscreen mode in both cases — the desktop
+mode for `FULLSCREEN_DESKTOP`, and the window's own size for exclusive
+fullscreen, where `SDL_SetDisplayModeForDisplay()` has just switched to it — so
+this produces the same geometry as the modern WM path.
+
+`data->fswindow` keeps its role as the "in legacy fullscreen" flag that
+`X11_IsWindowLegacyFullscreen()` tests, and now holds the window itself rather
+than a cover window. The colormap install the cover window used to carry moved
+to the real window, which matters on an indexed display: a private colormap is
+what makes the window's own colours appear, and windowed it is the WM that
+installs it on focus.
+
+The comments in the source are deliberately short — four lines at most, saying
+what the code does and pointing here. The reasoning above is what a diff cannot
+show, and it belongs in one place rather than duplicated into a file that is
+meant to rebase cleanly onto upstream.
+
+**Generic, not IRIX-specific**: any window manager without `_NET_WM_STATE`
+support takes this path. An upstream candidate alongside A2, A4 and A5.
 
 ---
 
