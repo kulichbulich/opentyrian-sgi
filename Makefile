@@ -107,7 +107,7 @@ AUDIO_RATE ?= 11025
 # width*height*4 byte fill per frame. Implemented in compat/sgi_sdl_hooks.c.
 SKIP_REDUNDANT_CLEAR ?= 1
 
-# Frame rate counter: report fps to stderr every this many milliseconds.
+# Frame rate counter: report fps to stdout every this many milliseconds.
 # 0 disables it entirely. Implemented in compat/sgi_sdl_hooks.c.
 FPS_COUNTER ?= 2000
 

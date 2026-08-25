@@ -221,7 +221,7 @@ extern int sgi_render_clear(struct SDL_Renderer *renderer);
 #endif /* SGI_SKIP_REDUNDANT_CLEAR */
 
 /*
- * Frame rate counter, reported to stderr every SGI_FPS_COUNTER milliseconds.
+ * Frame rate counter, reported to stdout every SGI_FPS_COUNTER milliseconds.
  *
  * scale_and_flip()'s SDL_RenderPresent() is the frame boundary; see
  * compat/sgi_sdl_hooks.c. Build with FPS_COUNTER=0 to leave it out.

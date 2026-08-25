@@ -24,6 +24,25 @@
 
 #include <stdio.h>
 
+/*
+ * Every diagnostic in this file goes to stdout, not stderr, so that
+ *
+ *     ./opentyrian2000.bin > dump.log
+ *
+ * captures it. On this target that matters more than usual: the interesting
+ * lines (the negotiated graphics mode, the audio spec, the running frame rate)
+ * are the ones that have to be read back from a machine you are not sitting at,
+ * and an IRIX console has no scrollback worth the name.
+ *
+ * The flush is not optional. stdout is fully buffered when it is a file rather
+ * than a terminal, so without it the fps lines would arrive in 4 kB batches --
+ * and a run that is killed rather than quit, which is how a wedged guest
+ * usually ends, would leave an empty log. Per-line flushing costs nothing here:
+ * the startup lines are a handful, and the counter writes once every
+ * SGI_FPS_COUNTER milliseconds.
+ */
+#define sgi_report(...) do { printf(__VA_ARGS__); fflush(stdout); } while (0)
+
 /* Bits actually used by a channel mask, e.g. 0x00ff0000 -> 8. */
 static int mask_bits(Uint32 mask)
 {
@@ -67,13 +86,13 @@ void sgi_show_window_verbose(SDL_Window *window)
 	SDL_DisplayMode mode;
 	if (display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0)
 	{
-		fprintf(stderr, "video: display %d: %dx%d @ %d Hz, %s, %.0f colors\n",
+		sgi_report("video: display %d: %dx%d @ %d Hz, %s, %.0f colors\n",
 		        display, mode.w, mode.h, mode.refresh_rate,
 		        SDL_GetPixelFormatName(mode.format), format_colors(mode.format));
 	}
 	else
 	{
-		fprintf(stderr, "video: display mode unavailable: %s\n", SDL_GetError());
+		sgi_report("video: display mode unavailable: %s\n", SDL_GetError());
 	}
 
 	const Uint32 wformat = SDL_GetWindowPixelFormat(window);
@@ -84,7 +103,7 @@ void sgi_show_window_verbose(SDL_Window *window)
 	int ww = 0, wh = 0;
 	SDL_GetWindowSize(window, &ww, &wh);
 
-	fprintf(stderr, "video: window %dx%d, %s: %d bpp, %.0f colors"
+	sgi_report("video: window %dx%d, %s: %d bpp, %.0f colors"
 	                " (R=%#010x G=%#010x B=%#010x)\n",
 	        ww, wh, SDL_GetPixelFormatName(wformat), wbpp, format_colors(wformat),
 	        (unsigned int)rmask, (unsigned int)gmask, (unsigned int)bmask);
@@ -118,7 +137,7 @@ void sgi_show_window_verbose(SDL_Window *window)
 			              ? "match, present is a row copy"
 			              : "MISMATCH, SDL converts every pixel";
 
-		fprintf(stderr, "video: window surface %s, texture %s -- %s\n",
+		sgi_report("video: window surface %s, texture %s -- %s\n",
 		        SDL_GetPixelFormatName(target->format->format),
 		        main_window_tex_format != NULL
 		            ? SDL_GetPixelFormatName(main_window_tex_format->format)
@@ -135,7 +154,7 @@ void sgi_show_window_verbose(SDL_Window *window)
 
 		if (SDL_GetRendererInfo(renderer, &info) == 0)
 		{
-			fprintf(stderr, "video: renderer '%s'%s%s, output %dx%d\n",
+			sgi_report("video: renderer '%s'%s%s, output %dx%d\n",
 			        info.name,
 			        (info.flags & SDL_RENDERER_ACCELERATED) ? ", accelerated" : ", software",
 			        (info.flags & SDL_RENDERER_PRESENTVSYNC) ? ", vsync" : "",
@@ -143,7 +162,7 @@ void sgi_show_window_verbose(SDL_Window *window)
 		}
 	}
 
-	fprintf(stderr, "video: %dx%d -> scaler '%s' (%dx%d), scaling mode '%s', %s\n",
+	sgi_report("video: %dx%d -> scaler '%s' (%dx%d), scaling mode '%s', %s\n",
 	        vga_width, vga_height,
 	        scalers[scaler].name, scalers[scaler].width, scalers[scaler].height,
 	        scaling_mode_names[scaling_mode],
@@ -414,7 +433,7 @@ int sgi_render_clear(SDL_Renderer *renderer)
  *
  * scale_and_flip() ends with SDL_RenderPresent(), so that call is the frame
  * boundary. Every SGI_FPS_COUNTER milliseconds the rate over the interval and
- * the average since the first frame go to stderr. Deliberately no on-screen
+ * the average since the first frame go to stdout. Deliberately no on-screen
  * overlay: drawing into the game's 8-bit surface would itself cost frame time
  * and skew what is being measured.
  */
@@ -445,7 +464,7 @@ void sgi_render_present(SDL_Renderer *renderer)
 
 	const Uint32 total_elapsed = now - first_ticks;
 
-	fprintf(stderr, "fps: %.1f  (avg %.1f over %lu frames)\n",
+	sgi_report("fps: %.1f  (avg %.1f over %lu frames)\n",
 	        interval_frames * 1000.0 / elapsed,
 	        total_elapsed > 0 ? total_frames * 1000.0 / total_elapsed : 0.0,
 	        total_frames);
@@ -478,7 +497,7 @@ Uint32 sgi_open_audio_device(const char *device, int iscapture,
 
 	if (SGI_AUDIO_RATE > 0 && !iscapture && ask.freq != SGI_AUDIO_RATE)
 	{
-		fprintf(stderr, "audio: capping requested rate %d -> %d Hz"
+		sgi_report("audio: capping requested rate %d -> %d Hz"
 		                " (OPL synthesis cost, see compat/sgi_compat.h)\n",
 		        ask.freq, (int)SGI_AUDIO_RATE);
 
@@ -492,7 +511,7 @@ Uint32 sgi_open_audio_device(const char *device, int iscapture,
 	if (id == 0)
 		return id;
 
-	fprintf(stderr, "audio: driver '%s', asked %d Hz / %d samples,"
+	sgi_report("audio: driver '%s', asked %d Hz / %d samples,"
 	                " got %d Hz / %d samples / %d ch, %d-bit%s\n",
 	        SDL_GetCurrentAudioDriver() != NULL ? SDL_GetCurrentAudioDriver() : "?",
 	        ask.freq, ask.samples,

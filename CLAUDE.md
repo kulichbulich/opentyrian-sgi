@@ -82,7 +82,9 @@ submodule is missing, rather than dying somewhere inside `tar`.
   upstream, instead of the window's own format. Default (`=1`) avoids a per-pixel
   channel swap on IRIX's BGR888 visual; see "Graphics mode report" below.
 - `make FPS_COUNTER=0` — leave out the frame rate counter. Default (`=2000`) is the
-  reporting interval in milliseconds; see "Measuring frame rate" below.
+  reporting interval in milliseconds; see "Measuring frame rate" below. Its output,
+  like every other `video:`/`audio:`/`sgi:` line, goes to **stdout** so that
+  `./opentyrian2000.bin > dump.log` captures a session.
 - `make VERSION_BANNER=0` — drop the two `sgi:` startup lines reporting the port
   version, build type and SDL revision; see "Versioning and releases" below.
 - **8-bit palette output has no build switch** — it turns itself on at runtime
@@ -744,11 +746,27 @@ build/obj/video.o` should show `U sgi_show_window_verbose`,
 ## Measuring frame rate
 
 `FPS_COUNTER` (default: every 2000 ms) wraps `scale_and_flip()`'s
-`SDL_RenderPresent()` and reports to stderr:
+`SDL_RenderPresent()` and reports to **stdout**:
 
 ```
 fps: 31.4  (avg 29.8 over 1204 frames)
 ```
+
+**Every diagnostic this port emits goes to stdout, flushed per line**, so a run
+on a machine you are not sitting at can simply be redirected:
+
+```sh
+./opentyrian2000.bin > dump.log
+```
+
+That is `sgi_report()` in `compat/sgi_sdl_hooks.c` — the `video:`, `audio:` and
+`fps:` lines — plus the `sgi:` version banner, which already used `printf`. The
+per-line `fflush` is load-bearing, not tidiness: stdout is fully buffered when
+it is a file, so without it the counter's output would arrive in 4 kB batches
+and a run that is killed rather than quit — the usual end of a wedged session —
+would leave an empty log. The game's own messages (`warning: failed to open
+'tyrian.cfg'`, upstream's errors) still go to stderr; redirect both with
+`> dump.log 2>&1` if you want them interleaved.
 
 Interval rate plus the running average since the first frame. No on-screen
 overlay on purpose — drawing into the game's 8-bit surface would cost frame time
