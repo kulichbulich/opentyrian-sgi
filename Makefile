@@ -395,13 +395,30 @@ $(VERSION_H): version-check ;
 
 $(OBJDIR)/compat_sgi_version.o: $(VERSION_H)
 
+# -MMD -MP: emit a .d file listing every header each object really used, and
+# give each of those headers a dummy rule so that DELETING one is not a hard
+# error. Without this, editing a header rebuilt nothing at all -- objects
+# depended on their .c file, the Makefile and the flags stamp, and on no header
+# whatsoever. Changing compat/sgi_compat.h, which is force-included into every
+# game translation unit, therefore produced a link against stale objects and an
+# "undefined reference" to a function that had just been renamed. That is the
+# sixth entry in CLAUDE.md's stale-build traps and the only one the build can
+# fix for itself rather than merely warn about.
+#
+# System headers are left out (-MMD rather than -MD): the sysroot does not change
+# under us, and listing it would add hundreds of lines to every .d file.
 $(OBJDIR)/%.o: $(GAME_SRC)/%.c $(PROJECT_ROOT)/Makefile $(FLAGS_STAMP)
 	@mkdir -p $(OBJDIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
 
 $(OBJDIR)/compat_%.o: $(PROJECT_ROOT)/compat/%.c $(PROJECT_ROOT)/Makefile $(FLAGS_STAMP)
 	@mkdir -p $(OBJDIR)
-	$(CC) $(COMPAT_CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(COMPAT_CPPFLAGS) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+# Pull in what the last build discovered. Wildcard, not $(OBJS:.o=.d): on a
+# clean tree there are none yet, and that is not an error -- everything is being
+# compiled anyway.
+-include $(wildcard $(OBJDIR)/*.d)
 
 deploy: all
 	@test -d "$(DEPLOY_DATA_DIR)" || { \

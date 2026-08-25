@@ -877,7 +877,7 @@ compile-time choice would mean shipping the wrong binary to one of them.
 meaningless in an indexed space — use None/2x/3x/4x. (Scale2x/3x only compare and
 copy whole pixels so they could be ported later; hqNx cannot be.)
 
-## Stale-build traps (five of them — check when confused)
+## Stale-build traps (six of them — check when confused)
 
 Every one of these ends the same way: the build succeeds, the binary looks fine,
 and the change simply is not in it. All five have actually happened here.
@@ -905,6 +905,15 @@ and the change simply is not in it. All five have actually happened here.
    recorded pointer still names the previous commit. A fresh clone then silently
    builds without it. `git status` shows this as a modified `external/sdl2-irix`
    entry — do not ignore that line.
+
+6. **Editing a header used to rebuild nothing.** Objects depended on their `.c`
+   file, the `Makefile` and `.build-flags` — and on no header at all. Changing
+   `compat/sgi_compat.h`, which is force-included into every game translation
+   unit, therefore linked stale objects against a renamed function and failed
+   with `undefined reference`. Fixed with `-MMD -MP` and
+   `-include $(wildcard $(OBJDIR)/*.d)`, so this is the one trap in the list the
+   build now handles by itself. Verify it still works: `touch
+   compat/sgi_compat.h && make` must recompile ~49 objects, not zero.
 
 When in doubt, compare timestamps (`ls -la lib/lib/libSDL2.a opentyrian2000.bin`
 — the binary must be newer) and verify the symbols with `nm` as described below.
