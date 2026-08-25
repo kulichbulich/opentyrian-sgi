@@ -1,19 +1,30 @@
-# Changes made to `Library/sdl2-irix`
+# Changes made to SDL2 (`external/sdl2-irix`)
 
-Every modification this port relies on in the vendored SDL2 tree, why it exists,
-and how to tell it is still there.
+Every modification this port relies on in SDL2, and why it exists.
 
-**Why this file exists separately.** `Library/sdl2-irix` is a sibling repository
-with **no `.git`**, so there is no diff to consult and no history to blame — a
-rebase, a re-export, or a fresh copy silently reverts everything below, and the
-symptoms reappear far from the cause (three of these surface as an unrelated
-"Couldn't find matching render driver"). PORTING.md tells the story of how each
-bug was found; this file is the checklist.
+**Why this file exists.** The changes themselves live in the
+`external/sdl2-irix` submodule as nine commits on branch `irix-opentyrian`, one
+logical fix each, and `git diff upstream/main...irix-opentyrian` will always tell
+you exactly what they are. What a diff *cannot* tell you is that A2, A4, A5 and
+A6 are one chain rather than four independent fixes, that each was hidden behind
+the one before it, and that every intermediate state fails by naming the wrong
+layer. That is what this document is for. PORTING.md tells the story of how each
+bug was found.
 
-**Scope.** Only `Library/sdl2-irix` is covered. Changes to the game live in
-`compat/`, and the game's own sources are never touched — see CLAUDE.md.
+**This used to be a checklist, and no longer is.** Before the migration to git,
+SDL2 lived in a sibling `Library/sdl2-irix` tree with **no `.git`** — no diff to
+consult, no history to blame — so this file ended in a list of `grep` commands
+for confirming the fixes had survived a re-copy. That list is gone: a
+hand-maintained checklist drifts from reality, and two of its greps were already
+weak enough to need a human second opinion. The submodule is now the record.
+
+**Scope.** Only SDL2 is covered. Changes to the game live in `compat/`, and the
+game's own sources are never touched — see CLAUDE.md.
 
 ## Index
+
+Commit prefixes match the section headings below. Paths are relative to the
+submodule root.
 
 | # | file(s) | change | needed for |
 | --- | --- | --- | --- |
@@ -23,6 +34,9 @@ bug was found; this file is the checklist.
 | A4 | `video/x11/SDL_x11window.{c,h}`, `SDL_x11framebuffer.c` | writable colormap for PseudoColor + push the surface palette when it changes | 8-bit |
 | A5 | `video/x11/SDL_x11modes.c` | do not select a visual SDL cannot name | 8-bit |
 | A6 | `video/x11/SDL_x11modes.c` | stop discarding screens whose mode is indexed | 8-bit |
+| B | `video/x11/*`, `video/SDL_video.c` | startup diagnostics, not fixes — see §B | debugging |
+| C1 | `events/SDL_quit.c` | cast signal handlers for IRIX's unprototyped `sa_handler` | any build on IRIX |
+| C2 | `stdlib/SDL_getenv.c` | guard `unsetenv()` with `#if defined(HAVE_UNSETENV)` | any build on IRIX |
 
 **A2, A4, A5 and A6 are one chain, not four independent fixes.** Each was hidden
 behind the one before it, and each intermediate state failed in a way that named
@@ -36,18 +50,31 @@ something else entirely:
 | A2 + A5 + A6 | works, but every colour wrong / unsettable without A4 |
 
 So **reverting any one of them breaks 8-bit output in a way that points at the
-wrong layer.** If 8-bit ever stops working after touching this tree, check all
-four before believing any single error message. Note also that A5 and A6 are
-*different edits to the same file*.
+wrong layer.** If 8-bit ever stops working, check all four before believing any
+single error message. Note also that A5 and A6 are *different edits to the same
+file*, so a conflict resolved in one says nothing about the other.
 
 Two of them are worth stressing separately: **A3 is not about 8-bit at all** and
 is required on every display depth and on real hardware — it was the cause of
 every unexplained freeze in this port. **A1 is required to build.**
 
-**Guiding principle used throughout** (from PORTING.md §0b): generic fixes that
-benefit any build of SDL go **into the vendored tree**; anything IRIX/N32-specific
-goes into the disposable working copy that `build-sdl2.sh` creates under
-`build/sdl2/src/`, so it can never contaminate the vendored sources.
+**Commit order matters and is not the numeric order.** The branch runs
+A1, A3, A2, A5, A6, A4, B, C1, C2: infrastructure first, then the bug that
+affects everything, then the 8-bit chain in the order each uncovered the next,
+then the non-fixes. Keep that shape when rebasing — it is what makes the chain
+legible, and B stays at the tip so the diagnostics can be dropped in one step.
+
+**Generic versus IRIX-specific.** A2, A4 and A5 are generic X11 backend bugs and
+are the real upstream candidates; C1 and C2 are IRIX-only and belong to nobody
+else; B is neither. The distinction used to be expressed structurally — generic
+fixes in the vendored tree, IRIX-specific ones as `sed -i` against a working copy
+— and is now simply recorded per commit. See §C for why that changed.
+
+## Working on the submodule
+
+Edit in `external/sdl2-irix`, commit there, **then commit the moved pointer in
+the superproject**. Both, or a fresh clone silently builds without your fix while
+your own tree has it.
 
 After changing anything here, rebuild **all three stages** — and note that
 `build-sdl2.sh` wipes `lib/`, so Stage 1b must follow it:
@@ -61,9 +88,19 @@ story: `$(TARGET)` depends on `$(SDL2_LINK_LIBS)` precisely so that a rebuilt
 `libSDL2.a` forces a relink. Before that dependency existed, an SDL fix could be
 built and deployed while the running binary still contained the old SDL.
 
+To rebase onto a newer upstream:
+
+```sh
+git -C external/sdl2-irix fetch upstream
+git -C external/sdl2-irix rebase upstream/main
+```
+
+Expect conflicts in A4 (three files) and in A5/A6 (two separate edits to one
+file). That is the point: they surface as conflicts instead of vanishing.
+
 ---
 
-## A. Permanent changes in the vendored tree
+## A. The fixes
 
 ### A1. `build-scripts/mkinstalldirs`, `build-scripts/updaterev.sh` — recreated
 
@@ -268,18 +305,72 @@ which is the first thing worth knowing on a machine this port has not run on.
 
 ---
 
-## C. Applied only to the disposable working copy
+## C. IRIX-specific fixes — and why they stopped being `sed`
 
-These live in [`build-sdl2.sh`](build-sdl2.sh) as `sed` patches or `configure`
-overrides against `build/sdl2/src/`, **not** in the vendored tree, because they
-are IRIX/N32-specific and would be wrong for any other target. Nothing to check
-in `Library/sdl2-irix` for these — check `build-sdl2.sh` instead.
+### C1. `src/events/SDL_quit.c` — cast handlers for IRIX's unprototyped `sa_handler`
+
+IRIX 6.5's `<sys/signal.h>` declares both `signal()` and
+`struct sigaction::sa_handler` K&R-style rather than POSIX's `void (*)(int)`.
+Both are built from `__sigargs`, which expands to **nothing** under `_SGIAPI` —
+the default, since the compiler predefines `_SGI_SOURCE`:
+
+```c
+#define __sigargs                       /* empty under _SGIAPI */
+#define __sigret_t  void
+extern __sigret_t (*signal(int, __sigret_t (*)(__sigargs)))(__sigargs);
+__sigret_t (*sa_handler1)(__sigargs);
+```
+
+So both want `void (*)()` where SDL passes `void (*)(int)`. A hard compile error,
+in three places. The MIPS ABI passes the `int` in a register regardless of how
+the callee was declared, so a cast at the call site is the standard minimal fix
+on IRIX.
+
+Introduced as `SDL_SIGHANDLER()`, **guarded on `__sgi`** and expanding to nothing
+elsewhere — on every other platform the POSIX prototype is right and a blanket
+cast would hide a real mismatch. *(PORTING.md §0b #3.)*
+
+### C2. `src/stdlib/SDL_getenv.c` — guard `unsetenv()`
+
+The `(HAVE_GETENV && HAVE_PUTENV && !HAVE_SETENV)` implementation of
+`SDL_setenv()` calls `unsetenv()` unconditionally, with no `HAVE_UNSETENV` guard
+— inconsistent with every other `HAVE_*` use in the file, and with the branch
+condition above it, which exists precisely because the platform's environment API
+is incomplete. A platform lacking `setenv()` may well lack `unsetenv()`, and IRIX
+is one: configure reports both absent, then this branch is selected and fails to
+compile. Skipping the call is safe — the following `putenv("name=value")`
+replaces an existing entry per POSIX. *(PORTING.md §0b #4.)*
+
+### Why these are commits now
+
+**Both used to be `sed -i` in `build-sdl2.sh`**, applied to the disposable
+working copy so they could not contaminate the vendored tree. They moved into the
+submodule for one reason:
+
+**`sed` exits 0 when its pattern matches nothing.** The `set -e` at the top of
+that script never saw a failed patch. C2's pattern was anchored with `^` and `$`
+and depended on exactly twelve spaces of indentation — any upstream reformatting
+would have dropped the fix in silence, and the failure would have surfaced
+somewhere naming neither the file nor the reason. That is the same class as the
+"stale-build traps" in CLAUDE.md: the build succeeds, the binary looks fine, the
+change is not in it.
+
+As commits, the same drift is a rebase conflict. **Do not reintroduce build-time
+`sed` patching of SDL.**
+
+The structural separation they used to provide — generic in the tree,
+IRIX-specific in the working copy — is now recorded per commit instead. Nothing
+is lost: cherry-pick A2/A4/A5 when submitting upstream and leave C1/C2 behind.
+
+### Still applied only to the working copy
+
+Two things genuinely belong in [`build-sdl2.sh`](build-sdl2.sh) rather than in
+the submodule, because they are properties of *how this target is built* and not
+edits to any source file:
 
 | what | why |
 | --- | --- |
 | **In-tree build** (`build-sdl2.sh` copies the tree and builds inside it) | SDL2's public headers `#include "SDL_config.h"` with *quotes*, and GCC searches the including file's own directory first — so an out-of-tree build always found the tree's stale committed `SDL_config.h` from some earlier native run, silently reintroducing macOS/BSD `HAVE_*` results. Confirmed with `gcc -H`. *(§0b #2.)* |
-| `src/events/SDL_quit.c`: cast handlers to `void (*)(void)` | The sysroot's `sys/signal.h` declares `signal()`/`sa_handler` K&R-style under `_SGIAPI`, not POSIX's `void (*)(int)`. A hard compile error. The MIPS ABI passes the `int` in a register regardless, so the cast is safe and standard on IRIX. *(§0b #3.)* |
-| `src/stdlib/SDL_getenv.c`: guard `unsetenv()` with `#if defined(HAVE_UNSETENV)` | The fallback path calls it unconditionally, inconsistently with every other `HAVE_*` use in the file. Safe to skip: the following `putenv("name=value")` replaces an existing entry per POSIX. *(§0b #4.)* |
 | `ac_cv_func_{copysignf,scalbn,scalbnf,wcslen,wcsstr,wcscmp,wcsncmp,_ltoa,_ultoa,iconv}=no` | `AC_CHECK_FUNCS` is a **link-only** probe with no header, so it found symbols that exist in `libc.so`/`libm.so` but whose prototypes IRIX's headers do not expose under this build's feature-test macros — every one an "implicit declaration" error later. Forcing `no` makes SDL use its own bundled portable versions, which is exactly what those `HAVE_*` guards are for. *(§0b #5.)* |
 
 ---
@@ -301,28 +392,38 @@ of the function, which also needs `XShmGetEventBase` and `XIfEvent` added to
 
 ---
 
-## E. Checklist after a rebase or a fresh copy
+## E. Checking the changes are all there
+
+This section used to be a list of `grep` commands, because the tree had no
+`.git` and there was no diff to consult. **Do not reintroduce that list.** It had
+to be maintained by hand, it drifted, and two of its greps were already too weak
+to trust on their own — A3's matched the explanatory comment as well as the fix,
+and A2's symbol occurs in several unrelated places.
+
+Ask git instead:
 
 ```sh
-S=../../Library/sdl2-irix        # adjust to taste
-test -f $S/build-scripts/mkinstalldirs && echo "A1 ok"
-grep -q "SDL_PIXELFORMAT_INDEX8" $S/src/video/x11/SDL_x11modes.c        && echo "A2 ok"
-grep -q "CLOCK_SGI_CYCLE"        $S/src/timer/unix/SDL_systimer.c       && echo "A3 ok"
-grep -q "colormap_palette_version" $S/src/video/x11/SDL_x11window.h     && echo "A4 ok"
-grep -q "X11_SyncFramebufferPalette" $S/src/video/x11/SDL_x11framebuffer.c && echo "A4 ok"
-grep -q "match_usable_visual"    $S/src/video/x11/SDL_x11modes.c        && echo "A5 ok"
-grep -q "We don't support palettized modes now" $S/src/video/x11/SDL_x11modes.c \
-  || echo "A6 ok"
+git -C external/sdl2-irix log --oneline upstream/main..HEAD   # expect 9
+git -C external/sdl2-irix diff upstream/main...HEAD           # exactly what changed
 ```
 
-Run it from this project's directory. Two of these greps are weak and need a
-human look: A3's matches the explanatory comment as well as the fix, so confirm
-with the `objdump` count above, and A2's symbol appears in several unrelated
-places — read the `case 8:` branch itself. A5 and A6 are separate edits to the
-same file, so passing one says nothing about the other.
+If the two disagree with what this document describes, this document is wrong;
+the submodule is the record.
+
+The one thing git cannot check for you is that the superproject points at the
+right commit. That is its own failure mode — the build uses the submodule's
+working tree, so a fix can be live locally while the recorded pointer still names
+the previous commit, and a fresh clone silently builds without it:
+
+```sh
+git ls-tree HEAD external/sdl2-irix          # what the superproject records
+git -C external/sdl2-irix rev-parse HEAD     # where it actually stands
+```
 
 **If 8-bit output breaks, check all of A2/A4/A5/A6 before trusting the error
-message** — see the chain in the Index.
+message** — see the chain in the Index. That remains the one piece of knowledge
+no tool will hand you.
 
 All of A2, A4 and A5 are **generic X11-backend bugs**, not IRIX-specific, and are
 candidates for upstream once the diagnostics in section B are stripped.
+`make sdl-patches` produces the `format-patch` series for sending them.

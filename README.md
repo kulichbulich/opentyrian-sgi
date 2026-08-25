@@ -114,10 +114,8 @@ Read these before changing anything:
 | [CLAUDE.md](CLAUDE.md) | the operational summary: every build knob, what it costs, how to verify it took effect |
 | [PORTING.md](PORTING.md) | the narrative: design rationale, every bug found and its fix |
 | [SDL-CHANGES.md](SDL-CHANGES.md) | what was changed in SDL2 and why, including which fixes form one chain |
-| [doc/scale_accel.md](doc/scale_accel.md) | what the Newport ASICs can and cannot do about scaled output |
-| [doc/git-architecture.md](doc/git-architecture.md) | why the repository is shaped this way |
 
-Two things in there that repeatedly cost time and are worth knowing up front:
+Three things in there that repeatedly cost time and are worth knowing up front:
 
 - **A build can succeed with your change missing.** Every knob is a `-D`, and
   flags are not files. `build/obj/.build-flags` and a dependency on the
@@ -128,6 +126,11 @@ Two things in there that repeatedly cost time and are worth knowing up front:
   not ship that file, so it persists across runs and silently differs between
   measurements. A reading pinned within ~1 fps of a cap is measuring the
   throttle.
+- **Changing SDL2 takes two commits.** The build uses the submodule's working
+  tree, so a fix is live locally the moment you save it — while the pointer
+  recorded here still names the previous commit. Commit in
+  `external/sdl2-irix`, then commit the moved pointer in this repository, or a
+  fresh clone builds without your fix and says nothing.
 
 ## Licensing
 

@@ -16,13 +16,18 @@ the machine this is actually for.
 
 Two companion documents, both worth reading before changing anything:
 [PORTING.md](PORTING.md) is the narrative (design rationale, every bug found and
-its fix, runtime risks) and [SDL-CHANGES.md](SDL-CHANGES.md) is the checklist of
-what was modified in the vendored `Library/sdl2-irix` and why — that tree has no
-`.git`, so a rebase silently reverts all of it. This file only summarises what is
-needed to act quickly. A third, [doc/scale_accel.md](doc/scale_accel.md), is a
-research note rather than a description of the build: what the Newport ASICs can
-and cannot do about scaled output, and the IRIS GL `rectzoom` path it points to.
-Read it before proposing anything about "hardware acceleration" on this target.
+its fix, runtime risks) and [SDL-CHANGES.md](SDL-CHANGES.md) explains what was
+changed in SDL2, why, and which of those fixes form one chain. This file only
+summarises what is needed to act quickly.
+
+**This project is a git repository and SDL2 is a submodule.** That is recent, and
+it changed how the SDL fixes are carried: they used to be direct edits to a
+sibling `Library/sdl2-irix` tree with no `.git` at all, plus two `sed -i` patches
+in `build-sdl2.sh`. Both mechanisms are gone. The submodule at
+`external/sdl2-irix` points at our fork and carries nine commits on top of
+upstream, one logical fix each — so `git diff upstream/main...irix-opentyrian` is
+now the authoritative answer to "what did we change", and a rebase reports
+conflicts instead of silently dropping work.
 
 The build is a **three-stage cross-compilation** run entirely on the Linux host using
 the `mips-sgi-irix6n32` toolchain from `SGI_GCC/` (sibling directory in the parent
@@ -34,12 +39,16 @@ meant to run inside the emulated (or real) Indy.
 Run from this directory (`Game/opentyrian-sgi/`):
 
 ```sh
+git submodule update --init external/sdl2-irix   # once, if not cloned --recursive
 ./build-sdl2.sh        # Stage 1  -> lib/lib/libSDL2.a       (cross-built IRIX SDL2)
 ./build-sdl2_net.sh    # Stage 1b -> lib/lib/libSDL2_net.a   (network multiplayer)
 make                   # Stage 2  -> opentyrian2000.bin      (the game, network enabled)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
 make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
 ```
+
+`build-sdl2.sh` fails with the exact `git submodule` command to run if the
+submodule is missing, rather than dying somewhere inside `tar`.
 
 - `make WITH_NETWORK=0` — build single-player-only, skips the SDL2_net dependency
   entirely (no need to run Stage 1b first).
@@ -61,7 +70,7 @@ make sgi_deploy        #          -> pushes that tree to the iris NFS share (imp
 - **8-bit palette output has no build switch** — it turns itself on at runtime
   when the X display is indexed, which is the default on real Indy hardware, and
   stays off on a 24-bit desktop. One binary covers both; see "8-bit palette
-  output" below. It needs the Bug #9/#10 fixes in `Library/sdl2-irix`, so rebuild
+  output" below. It needs the A4/A5 commits in the SDL2 submodule, so rebuild
   all three stages if coming from an older checkout.
 - `make FAST_NN_SCALER=0` — use `video_scale.c`'s stock `nn_32()` instead of the
   MIPS-tuned replacement in `compat/sgi_video_scale.c`. Default (`=1`) hoists the
@@ -88,9 +97,30 @@ make sgi_deploy        #          -> pushes that tree to the iris NFS share (imp
   non-big-endian binary.
 - `make clean` — removes `build/obj/`, `opentyrian2000.bin`, `opentyrian2000.lst`.
   Does **not** clean Stage 1/1b (`build/sdl2/`, `build/sdl2_net/`, `lib/`).
-- All three stage scripts/Makefile read their paths from
-  [`cross-env.sh`](cross-env.sh) — that is the single place to edit if the toolchain
-  or repo location moves.
+- `make sdl-patches` — writes `patches/sdl2-irix/` from the submodule branch with
+  `git format-patch`. The output is **gitignored and generated on demand**: nothing
+  reads or applies it, the submodule is the record. It exists for sending A2/A4/A5
+  upstream. See "Where the SDL2 changes live" below for why it is not committed.
+
+**Paths are derived, not hardcoded.** `PROJECT_ROOT` comes from the location of
+`cross-env.sh` / the `Makefile`, and `SGI_ROOT` defaults to two levels above it —
+this project's usual home being `<SGI_ROOT>/Game/opentyrian-sgi`. Both `SGI_ROOT`
+and `TOOL` are overridable, so the tree can be cloned anywhere:
+
+```sh
+make TOOL=/opt/cross/irix-gcc65n32
+SGI_ROOT=/srv/sgi ./build-sdl2.sh
+```
+
+`SGI_ROOT` is only ever used to reach things *outside* the repository — the cross
+toolchain and the emulator's shared directory. `cross-env.sh` checks the toolchain
+exists up front and fails naming the variable to set, rather than producing a
+hundred confusing compiler errors later.
+
+One wrinkle worth knowing before editing `cross-env.sh`: it is *sourced*, so `$0`
+is the calling script and `dirname "$0"` cannot find it. There is no portable
+POSIX equivalent of `${BASH_SOURCE[0]}`, so it takes `PROJECT_ROOT` from `$HERE`,
+which every script that sources it already computes, and falls back to `$PWD`.
 
 There is no test suite; correctness is verified by building cleanly (0
 warnings expected, per PORTING.md) and running the resulting binary inside the
@@ -98,10 +128,14 @@ emulator (see "Deploying and running" below).
 
 ## Architecture / Directory Layout
 
-Everything needed lives inside this directory — no sibling `Game/` directory is read
-from or written to at build time except as a one-time seed source for Stage 1/1b:
+Everything needed lives inside this repository. Nothing outside it is read at
+build time except the cross toolchain itself:
 
 ```
+external/sdl2-irix/        # SUBMODULE -> our fork of the IRIX SDL2 port,
+                            # branch irix-opentyrian, 9 commits over upstream
+external/sdl2_net/         # vendored + frozen SDL_net sources (see its
+                            # PROVENANCE.md); Stage 1b copies these
 cross-env.sh              # toolchain + path config, sourced by every script/Makefile
 build-sdl2.sh              # Stage 1  -> cross-builds static libSDL2.a into lib/
 build-sdl2_net.sh          # Stage 1b -> vendors + cross-builds static libSDL2_net.a into lib/
@@ -118,11 +152,8 @@ compat/sgi_video_scale.c   # MIPS-tuned replacement for video_scale.c's nn_32()
 compat/sgi_hooks.h         # shared between the two compat TUs only (not the game):
                             # sgi_palette_direct_active(), which the scaler and the
                             # SDL hooks must agree on -- the 8/32-bit decision.
-SDL-CHANGES.md             # every change made to Library/sdl2-irix, why, and how to
-                            # check it survived a rebase (that tree has no .git)
-doc/scale_accel.md         # research note (nothing implemented): audit of the Newport
-                            # ASIC datasheets for a hardware zoom, why there isn't one,
-                            # and the IRIS GL rectzoom path that is the real lever
+SDL-CHANGES.md             # what each SDL2 commit changes and why; which of them
+                            # form one chain that must not be split up
 config/                    # ready-made opentyrian.cfg variants for video perf testing
 tools/iris-sample.sh       # samples the guest's instruction traceback from a running
                             # iris (freezes the guest per sample -- see "Profiling")
@@ -143,24 +174,74 @@ opentyrian2000.lst          # its objdump disassembly (for debugging)
 ```
 
 **Rule of thumb:** `lib/` is what Stage 2 links against; `build/` is disposable
-working state for all three stages; nothing outside `compat/` and the top-level
-scripts/Makefile is meant to be hand-edited — `opentyrian2000-master/src/*.c` stays
-pristine (all IRIX-specific fixes are isolated into `compat/sgi_compat.h` or into
-disposable working copies under `build/`, never patched into the vendored sources
-directly).
+working state for all three stages; `opentyrian2000-master/src/*.c` stays
+pristine — every IRIX-specific fix for the game is isolated into `compat/`,
+never patched into the vendored sources. SDL2 is the one thing that could not be
+handled that way, so it is a submodule you edit and commit to normally.
+
+## Where the SDL2 changes live
+
+`external/sdl2-irix` is a submodule on branch `irix-opentyrian`, nine commits
+over upstream `a6deda6`, one logical fix each:
+
+| commit | what |
+| --- | --- |
+| A1 | recreate the missing `build-scripts/mkinstalldirs`, `updaterev.sh` |
+| A3 | stop `SDL_GetTicks()` reading IRIX's wrapping cycle counter |
+| A2 | return a pixel *format*, not a pixel *type*, for depth-8 indexed visuals |
+| A5 | do not select a visual whose pixel format SDL cannot name |
+| A6 | stop discarding screens whose display mode is indexed |
+| A4 | writable colormap for PseudoColor + push the surface palette |
+| B | startup diagnostics for the visual/pixel-format path |
+| C1 | cast signal handlers for IRIX's unprototyped `sa_handler` type |
+| C2 | guard the `unsetenv()` call in `SDL_setenv`'s putenv fallback |
+
+**To change SDL2: edit in the submodule, commit there, then commit the new
+pointer in the superproject.** Both commits, or a fresh clone gets a dangling
+reference.
+
+Three things about this arrangement are worth internalising:
+
+- **C1 and C2 used to be `sed -i` in `build-sdl2.sh`**, applied to the working
+  copy. They moved because **sed exits 0 when its pattern matches nothing**, so
+  `set -e` never noticed a failed patch — and C2's pattern was anchored `^`/`$`
+  and depended on exactly twelve spaces of indentation. Upstream reformatting
+  would have dropped the fix in silence. As a commit, the same drift is a rebase
+  conflict. Do not reintroduce build-time `sed` patching of SDL.
+- **A2/A5/A6/A4 are one chain**, not four independent fixes; each was hidden
+  behind the one before it and every intermediate state fails by naming the wrong
+  layer. SDL-CHANGES.md has the table. If 8-bit output breaks, check all four
+  before believing any single error message.
+- **B sits deliberately at the tip** so the diagnostics can be dropped or gated
+  in one step before submitting A2/A4/A5 upstream — those three are generic X11
+  backend bugs, not IRIX-specific.
+
+`make sdl-patches` regenerates a `format-patch` series into `patches/`, which is
+gitignored on purpose. A generated artefact committed to a repo goes stale the
+first time someone commits to the submodule and forgets to regenerate, and then
+it lies — the same flaw that made this file's older grep-based checklists
+untrustworthy. The submodule is the record; generate the patches when you
+actually need to send them somewhere.
 
 ### Why things are shaped this way (condensed from PORTING.md §0)
 
-- **SDL2 provider**: cross-built from the IRIX-ported `Library/sdl2-irix` (sibling
-  repo, read-only source for Stage 1) — it already has X11 video + dmedia audio
-  backends for IRIX, no hand-written shim needed.
+- **SDL2 provider**: the IRIX port of SDL 2.0.14 by IRIXNet-Development
+  (upstream on Codeberg), carried as the `external/sdl2-irix` submodule — it
+  already has X11 video + dmedia audio backends for IRIX, no hand-written shim
+  needed. Submoduled rather than vendored because upstream is actively tracked
+  and a rebase to 2.0.24 is the declared goal; `git rebase` is the right tool for
+  that, patch files are not.
 - **OpenGL disabled**: GLEW isn't in the sysroot; the game renders via SDL's software
   renderer instead. This is about *upstream's* GL renderer only — the sysroot does
-  ship `libGL.so`/`libGLcore.so` and IRIS GL (`libgl.so`), and the latter is a
-  live option for the blit path; see [doc/scale_accel.md](doc/scale_accel.md).
-- **Network**: `SDL2_net` is vendored from `opentyrian2000-master-esp`'s `SDL3_net`
-  sources (Stage 1b) — they implement the classic SDL_net 2.x API that
-  `network.c` actually calls; only the `#include <SDL3/SDL.h>` line needed rewriting.
+  ship `libGL.so`/`libGLcore.so` and IRIS GL (`libgl.so`).
+- **Network**: `SDL2_net` is vendored in `external/sdl2_net/` — sources that
+  implement the classic SDL_net 2.x API `network.c` actually calls; only the
+  `#include <SDL3/SDL.h>` line needed rewriting, and that is already applied to
+  the vendored copy. Vendored rather than submoduled because it is frozen: one
+  line was ever changed and no upstream is tracked. It also had to come in-repo
+  because the sibling tree Stage 1b used to copy from **was deleted**, which broke
+  network builds silently — a build step reaching outside the repository is a
+  dependency nobody versions. See `external/sdl2_net/PROVENANCE.md`.
 - **ABI**: `-mabi=n32`, big-endian MIPS. IRIX N32 libs live in `lib32`. Tyrian's data
   files are little-endian — anything bypassing SDL's `SDL_SwapLE*` helpers when
   reading raw game data would misbehave on this target (see "Known risks" below).
@@ -178,11 +259,11 @@ especially if bumping the vendored SDL2 version.
 
 A seventh, **runtime** bug was found on first actual launch inside `iris`: IRIX's
 default X11 visual is 8-bit PseudoColor (confirmed via `xdpyinfo`), and
-`Library/sdl2-irix/src/video/x11/SDL_x11modes.c`'s `X11_GetPixelFormatFromVisualInfo`
-returned the wrong enum (`SDL_PIXELTYPE_INDEX8` instead of `SDL_PIXELFORMAT_INDEX8`)
-for that case, which surfaced several layers up as SDL's generic
-`Couldn't find matching render driver` renderer error. Fixed directly in the
-vendored tree (see PORTING.md "Bug #7") since it's a generic X11-backend bug, not
+`src/video/x11/SDL_x11modes.c`'s `X11_GetPixelFormatFromVisualInfo` returned the
+wrong enum (`SDL_PIXELTYPE_INDEX8` instead of `SDL_PIXELFORMAT_INDEX8`) for that
+case, which surfaced several layers up as SDL's generic
+`Couldn't find matching render driver` renderer error. Fixed in the submodule as
+commit A2 (see PORTING.md "Bug #7") since it's a generic X11-backend bug, not
 IRIX/N32-specific — **rebuild all three stages** after touching that file.
 
 ## Deploying and running
@@ -552,64 +633,6 @@ way to tell: SDL `shmctl(IPC_RMID)`s the segment immediately after attaching, so
 the window surface, and the graphics-mode report then asks for it again. Startup
 only, harmless.)
 
-**Be precise about what the hardware can and cannot do**, because two opposite
-sloppy claims both invite re-investigation: "Newport has no blitter" is false, and
-so was this file's earlier "there is no hardware acceleration to be had". Audited
-against the Newport ASIC datasheets (REX3, RB2, RO1, VC2, XMAP9) — full write-up
-with line citations in [doc/scale_accel.md](doc/scale_accel.md).
-
-REX3 *does* have a blitter. Its four opcodes are `NOOP`/`READ`/`DRAW`/`SCR2SCR`
-(`iris/src/rex3.rs:313`), and `SCR2SCR` is a real VRAM→VRAM block copy with logic
-ops and `SPAN`/`BLOCK`/`I_LINE`/`F_LINE`/`A_LINE` addressing. What it cannot do is
-**scale**: the REX3 spec contains zero occurrences of stretch/zoom/magnify/expand,
-and every "increment/slope/step" register (`BRESD`, `BRESOCTINC1/2`, `SLOPERED…`,
-`XYMOVE`, `YSTRIDE`) drives line stepping or Gouraud shading, never a destination
-address stride. (`dblsrc` looks like pixel doubling and is not — it is
-double-*buffer* read-source select, REX3 spec §3.7; per
-`rex3_jit/compiler.rs:506` its shift is derived from `drawdepth`, so it selects the
-packed-pixel slot at sub-24bpp depths.) SCR2SCR is also the *wrong* tool even
-where it fits: 40 Mpix/s against the host blit's 50 Mpix/s, so magnifying with 1:1
-copies loses on throughput before the one-blit-per-column problem is even reached.
-
-**There is no scanout-side zoom either — the "RO1 scale" claim here was wrong.**
-An earlier version of this file said the RO1 datasheet "advertises scale/rotating
-data between the VRAM ICs and the XMAP3 — a free zoom on the scanout path", and
-blamed iris for not emulating it. That sentence came from erikarn's index page,
-not from the datasheet: the word "scale" does not occur in the RO1 spec at all,
-and the part is XMAP9, not XMAP3. RO1's "rotate" is a 0–3 pixel barrel
-*permutation* undoing the `Y MOD 4` bank staggering REX3 applies when writing —
-bijective, nothing duplicated. Vertical replication is blocked by VRAM geometry
-regardless: one VRAM row holds scanlines Y and **Y+4**, so suppressing a transfer
-cycle yields off-screen memory and then the wrong line, not a repeat.
-
-**What is real and reachable: IRIS GL's `rectzoom`.** Integer 2x/4x pixel
-replication from a packed 8-bit colour-index source in one call, documented as
-supported on Indy (which rounds *fractional* zoom to integer — exactly the case we
-want). `libgl.so` and `GLXlink`/`GLXwinset` are in the sysroot, so it binds to an
-existing X window. It cuts main-memory traffic per frame at 2x from ~576 kB to
-~64 kB by never materialising the magnified image. The REX3-side cost is
-unchanged — 5.1 ms at 640x400, 20.5 ms at 1280x800, from the spec's 50 Mpix/s
-host-blit rate — which is why **2x is comfortable on real hardware and 4x sits at
-the edge** of the 28.75 ms tick. See [doc/scale_accel.md](doc/scale_accel.md),
-which also covers the other levers the datasheets do offer (32 hardware palettes
-for fades, `TOPSCAN` pan, `FASTCLEAR` for borders).
-
-**In the emulator none of this is the bottleneck: the emulated REX3 has ~8×
-headroom.** Gameplay at 1x draws ~1.0M REX ops/s where the menu has been measured
-at 8.6M, and `perf snapshot` reports `JIT 99%` — blits are already
-host-JIT-compiled and cheap. But that is an *emulator* fact, and precisely the
-kind of number the "emulator fps are not predictive" warning above is about: on a
-real Indy the host→VRAM crossing is a genuine cost, which is what makes
-`rectzoom` worth pursuing there and pointless here.
-
-Structurally, a blitter accelerates copies *within* video memory, and this game
-makes none: the CPU recomputes every pixel in main memory each frame, so every
-frame must cross the host→screen boundary regardless. What `rectzoom` changes is
-not that crossing but who pays for its width — the magnified pixels still go over
-GIO into REX3, but they are generated inside the pixel pipeline and never touch
-main memory. Core X11 cannot express this: `XCopyArea`/`XPutImage` are 1:1, so
-nothing below SDL can ask for a scaled blit.
-
 ## 8-bit palette output (automatic, no build switch)
 
 **This is the mode that matters for real Indy hardware.** A base Indy's default X
@@ -668,10 +691,10 @@ compile-time choice would mean shipping the wrong binary to one of them.
 meaningless in an indexed space — use None/2x/3x/4x. (Scale2x/3x only compare and
 copy whole pixels so they could be ported later; hqNx cannot be.)
 
-## Stale-build traps (three of them, all fixed — but check when confused)
+## Stale-build traps (five of them — check when confused)
 
 Every one of these ends the same way: the build succeeds, the binary looks fine,
-and the change simply is not in it. All three have actually happened here.
+and the change simply is not in it. All five have actually happened here.
 
 1. **Flags are not files.** Every knob is a `-D`, and toggling one on the command
    line (`make FAST_NN_SCALER=0`) changes nothing on disk, so make would relink
@@ -686,9 +709,25 @@ and the change simply is not in it. All three have actually happened here.
    because no `.o` got newer. The most misleading of the three, since Stage 1
    takes minutes and clearly *did* do something. Fixed by making `$(TARGET)`
    depend on `$(SDL2_LINK_LIBS)`.
+4. **Moving the tree leaves absolute paths behind.** `build/` and `lib/` are full
+   of them: `lib/lib/*.la`, `lib/bin/sdl2-config`, pkgconfig and cmake files, and
+   every `build/obj/*.d`. After relocating the checkout, 184 files still named the
+   old location. **`rm -rf build lib` and rebuild all three stages** after any
+   move — not `make clean`, which deliberately spares Stage 1/1b.
+5. **Committing to the submodule without committing the superproject.** The build
+   uses the submodule's *working tree*, so your fix is live locally while the
+   recorded pointer still names the previous commit. A fresh clone then silently
+   builds without it. `git status` shows this as a modified `external/sdl2-irix`
+   entry — do not ignore that line.
 
 When in doubt, compare timestamps (`ls -la lib/lib/libSDL2.a opentyrian2000.bin`
 — the binary must be newer) and verify the symbols with `nm` as described below.
+For the submodule, check that the recorded pointer and the actual HEAD agree:
+
+```sh
+git ls-tree HEAD external/sdl2-irix          # what the superproject records
+git -C external/sdl2-irix rev-parse HEAD     # where it actually stands
+```
 Deployment has no such trap: `make deploy` and `make sgi_deploy` copy
 unconditionally, and the `md5sum` of the built, staged and shared copies should
 match.
