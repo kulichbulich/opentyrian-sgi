@@ -7,11 +7,23 @@
 # to compile the whole game and link it against the freshly built IRIX SDL2.
 
 # --- Paths (kept in sync with cross-env.sh) ----------------------------------
-SGI_ROOT     = /media/kulich/data/Emulation/SGI
-PROJECT_ROOT = $(SGI_ROOT)/Game/opentyrian-sgi
-TOOL         = $(SGI_ROOT)/SGI_GCC/irix-gcc/irix-gcc65n32-cross
-SYSROOT      = $(TOOL)/sysroot/usr
-CROSS        = $(TOOL)/bin/mips-sgi-irix6n32-
+# Nothing here is hardcoded to one machine. PROJECT_ROOT is derived from the
+# location of this Makefile, so the tree can be cloned anywhere; SGI_ROOT and
+# TOOL are `?=` so a different layout can be supplied from the environment or
+# the command line, e.g.
+#
+#   make TOOL=/opt/cross/irix-gcc65n32
+#   SGI_ROOT=/srv/sgi make
+#
+# SGI_ROOT defaults to two levels up, which is this project's usual home at
+# <SGI_ROOT>/Game/opentyrian-sgi. It is only used to locate things OUTSIDE this
+# repository -- the cross toolchain and the emulator's shared directory -- and
+# neither is needed unless you actually build or run `make sgi_deploy`.
+PROJECT_ROOT := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+SGI_ROOT     ?= $(abspath $(PROJECT_ROOT)/../..)
+TOOL         ?= $(SGI_ROOT)/SGI_GCC/irix-gcc/irix-gcc65n32-cross
+SYSROOT       = $(TOOL)/sysroot/usr
+CROSS         = $(TOOL)/bin/mips-sgi-irix6n32-
 CC           = $(CROSS)gcc
 OBJDUMP      = $(CROSS)objdump
 
@@ -325,7 +337,7 @@ deploy: all
 # Copies rather than mirrors: anything else already in SGI_DEPLOY_DIR is left
 # alone, since it is not this Makefile's to delete. Stale files there are
 # reported instead.
-SGI_DEPLOY_DIR ?= /media/kulich/data/Emulation/SGI/SGI_Emu/sgi_irix_machine/host_shared/opentyrian
+SGI_DEPLOY_DIR ?= $(SGI_ROOT)/SGI_Emu/sgi_irix_machine/host_shared/opentyrian
 
 sgi_deploy: deploy
 	@test -d "$(dir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))" || { \

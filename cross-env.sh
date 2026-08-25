@@ -4,11 +4,37 @@
 # Toolchain and sysroot are the same ones used by Develop/test (the proven X11 example).
 
 # --- Roots -------------------------------------------------------------------
-export SGI_ROOT="/media/kulich/data/Emulation/SGI"
-export PROJECT_ROOT="${SGI_ROOT}/Game/opentyrian-sgi"
-export TOOL="${SGI_ROOT}/SGI_GCC/irix-gcc/irix-gcc65n32-cross"
+# Nothing below is hardcoded to one machine: the tree can be cloned anywhere.
+#
+# PROJECT_ROOT is this project's top directory. This file is *sourced*, so "$0"
+# is the calling script, not cross-env.sh, and `dirname "$0"` cannot be used to
+# find it -- there is no portable POSIX equivalent of ${BASH_SOURCE[0]}. The
+# scripts that source this file already compute their own directory as $HERE
+# before doing so, which is the same thing; sourcing it by hand from the project
+# root works too, via $PWD.
+: "${PROJECT_ROOT:=${HERE:-$PWD}}"
+
+# SGI_ROOT locates things OUTSIDE this repository -- the cross toolchain and the
+# emulator -- and defaults to two levels up, this project's usual home being
+# <SGI_ROOT>/Game/opentyrian-sgi. Override either variable from the environment
+# if the layout differs:
+#
+#   TOOL=/opt/cross/irix-gcc65n32 ./build-sdl2.sh
+#   SGI_ROOT=/srv/sgi ./build-sdl2.sh
+: "${SGI_ROOT:=$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)}"
+: "${TOOL:=${SGI_ROOT}/SGI_GCC/irix-gcc/irix-gcc65n32-cross}"
+
+export PROJECT_ROOT SGI_ROOT TOOL
 export SYSROOT="${TOOL}/sysroot"          # -> ${SYSROOT}/usr/{include,lib32}
 export USRROOT="${SYSROOT}/usr"
+
+# Fail here rather than a hundred confusing compiler errors later.
+if [ ! -x "${TOOL}/bin/mips-sgi-irix6n32-gcc" ]; then
+    echo "[cross-env] ERROR: cross toolchain not found." >&2
+    echo "[cross-env]   expected: ${TOOL}/bin/mips-sgi-irix6n32-gcc" >&2
+    echo "[cross-env]   set TOOL=... or SGI_ROOT=... to point at it." >&2
+    return 1 2>/dev/null || exit 1
+fi
 
 # --- Cross toolchain (mips-sgi-irix6n32-*) -----------------------------------
 export CROSS="${TOOL}/bin/mips-sgi-irix6n32-"

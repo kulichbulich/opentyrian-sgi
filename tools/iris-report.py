@@ -21,11 +21,18 @@ import re
 import subprocess
 import sys
 
-NM = os.environ.get(
-    "NM",
-    "/media/kulich/data/Emulation/SGI/SGI_GCC/irix-gcc/irix-gcc65n32-cross/bin/"
-    "mips-sgi-irix6n32-nm",
+# Default to the cross toolchain in its usual place relative to this project:
+# tools/ -> project root -> Game/ -> SGI_ROOT. Override with NM=... or
+# SGI_ROOT=... if the toolchain lives elsewhere.
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_SGI_ROOT = os.environ.get(
+    "SGI_ROOT", os.path.abspath(os.path.join(_PROJECT_ROOT, "..", ".."))
 )
+_TOOL = os.environ.get(
+    "TOOL", os.path.join(_SGI_ROOT, "SGI_GCC", "irix-gcc", "irix-gcc65n32-cross")
+)
+
+NM = os.environ.get("NM", os.path.join(_TOOL, "bin", "mips-sgi-irix6n32-nm"))
 READELF = NM.replace("-nm", "-readelf")
 
 PC_RE = re.compile(r"^0x([0-9a-f]{16}):?", re.I)
