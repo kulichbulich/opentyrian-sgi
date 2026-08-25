@@ -373,3 +373,38 @@ sgi_deploy: deploy
 # a side effect of rebuilding would be a nasty surprise. Remove it by hand.
 clean:
 	rm -rf $(OBJDIR) $(TARGET) opentyrian2000.lst
+
+# --- SDL2 patch series (generated) -------------------------------------------
+# Regenerate patches/sdl2-irix/ from the submodule's branch.
+#
+# Note the direction: these patches are an OUTPUT, never an input. Nothing
+# applies them -- the submodule already carries the changes as commits, and
+# `git rebase` is what moves them onto a newer upstream. They exist to be read
+# in review and to be sent upstream, since `git format-patch` output is exactly
+# the format for that.
+#
+# A2, A4 and A5 are generic X11 backend bugs and are the upstream candidates;
+# B (diagnostics) sits at the tip so it can be left out in one step, and C1/C2
+# are IRIX-specific and belong to nobody else.
+SDL2_SUBMODULE = $(PROJECT_ROOT)/external/sdl2-irix
+PATCH_DIR      = $(PROJECT_ROOT)/patches/sdl2-irix
+
+.PHONY: sdl-patches
+sdl-patches:
+	@# -e, not -d: in a checked-out submodule .git is a *file* holding a
+	@# "gitdir:" pointer into the superproject's .git/modules/.
+	@test -e $(SDL2_SUBMODULE)/.git || { \
+	  echo "ERROR: submodule not checked out:"; \
+	  echo "         git submodule update --init external/sdl2-irix"; \
+	  exit 1; }
+	@git -C $(SDL2_SUBMODULE) rev-parse --verify -q upstream/main >/dev/null || { \
+	  echo "ERROR: no upstream/main in the submodule. Add the remote and fetch:"; \
+	  echo "         git -C external/sdl2-irix remote add upstream \\"; \
+	  echo "             https://codeberg.org/IRIXNet-Development/sdl2-irix.git"; \
+	  echo "         git -C external/sdl2-irix fetch upstream"; \
+	  exit 1; }
+	@rm -f $(PATCH_DIR)/*.patch
+	@mkdir -p $(PATCH_DIR)
+	@git -C $(SDL2_SUBMODULE) format-patch --no-signature -o $(PATCH_DIR) \
+	     upstream/main..HEAD | sed 's|^|  |'
+	@echo "regenerated $(PATCH_DIR)"

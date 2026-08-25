@@ -1,0 +1,192 @@
+From 5da46b4b3ae9b96235190c715eff7b4a4f7f249c Mon Sep 17 00:00:00 2001
+From: Milan Malich <kulich.bulich@seznam.cz>
+Date: Tue, 25 Aug 2026 10:14:24 +0200
+Subject: [PATCH 1/9] A1: recreate the missing build-scripts/mkinstalldirs and
+ updaterev.sh
+
+Makefile.in references both scripts in ten places -- every `make install`
+target calls mkinstalldirs, and the `depend` target calls updaterev.sh --
+but neither file survived whatever export produced this tree, so the build
+fails at `make install` with "No such file or directory".
+
+Recreated from upstream SDL2 conventions:
+
+  mkinstalldirs  portable `mkdir -p` for shells without one.
+  updaterev.sh   regenerates include/SDL_revision.h from `git describe`;
+                 a no-op outside a git checkout, which leaves the already
+                 committed SDL_revision.h alone.
+
+Generic missing infrastructure: needed by every build of this tree
+regardless of target platform.
+---
+ build-scripts/mkinstalldirs | 117 ++++++++++++++++++++++++++++++++++++
+ build-scripts/updaterev.sh  |  36 +++++++++++
+ 2 files changed, 153 insertions(+)
+ create mode 100755 build-scripts/mkinstalldirs
+ create mode 100755 build-scripts/updaterev.sh
+
+diff --git a/build-scripts/mkinstalldirs b/build-scripts/mkinstalldirs
+new file mode 100755
+index 0000000..86ac673
+--- /dev/null
++++ b/build-scripts/mkinstalldirs
+@@ -0,0 +1,117 @@
++#! /bin/sh
++# mkinstalldirs --- make directory hierarchy
++# Author: Noah Friedman <friedman@prep.ai.mit.edu>
++# Created: 1993-05-16
++# Public domain
++
++errstatus=0
++dirmode=""
++
++usage="\
++Usage: mkinstalldirs [-h] [--help] [--version] [-m MODE] DIR ...
++
++Create each directory DIR (with mode MODE, if specified), including all
++leading file name components.
++"
++
++while test $# -gt 0 ; do
++  case $1 in
++    -h | --help | --h*)
++      echo "$usage" 1>&2
++      exit 0
++      ;;
++    -m)
++      shift
++      test $# -eq 0 && { echo "$usage" 1>&2; exit 1; }
++      dirmode=$1
++      shift
++      ;;
++    --version)
++      echo "$0 (mkinstalldirs, portable version)"
++      exit 0
++      ;;
++    --)
++      shift
++      break
++      ;;
++    -*)
++      echo "$usage" 1>&2
++      exit 1
++      ;;
++    *)
++      break
++      ;;
++  esac
++done
++
++for file
++do
++  if test -d "$file"; then
++    shift
++  else
++    break
++  fi
++done
++
++case $# in
++  0) exit 0 ;;
++esac
++
++case $dirmode in
++  '')
++    if mkdir -p -- . 2>/dev/null; then
++      exec mkdir -p -- "$@"
++    fi
++    ;;
++  *)
++    if mkdir -m "$dirmode" -p -- . 2>/dev/null; then
++      exec mkdir -m "$dirmode" -p -- "$@"
++    fi
++    ;;
++esac
++
++for file
++do
++  case $file in
++    /*) pathcomp=/ ;;
++    *)  pathcomp= ;;
++  esac
++  oIFS=$IFS
++  IFS=/
++  set fnord $file
++  shift
++  IFS=$oIFS
++
++  for d
++  do
++    test "x$d" = x && continue
++
++    pathcomp=$pathcomp$d
++    case $pathcomp in
++      -*) pathcomp=./$pathcomp ;;
++    esac
++
++    if test ! -d "$pathcomp"; then
++      echo "mkdir $pathcomp" 1>&2
++
++      mkdir "$pathcomp" || lasterr=$?
++
++      if test ! -d "$pathcomp"; then
++	errstatus=$lasterr
++      else
++	if test ! -z "$dirmode"; then
++	  echo "chmod $dirmode $pathcomp" 1>&2
++	  lasterr=""
++	  chmod "$dirmode" "$pathcomp" || lasterr=$?
++	  if test ! -z "$lasterr"; then
++	    errstatus=$lasterr
++	  fi
++	fi
++      fi
++    fi
++
++    pathcomp=$pathcomp/
++  done
++done
++
++exit $errstatus
+diff --git a/build-scripts/updaterev.sh b/build-scripts/updaterev.sh
+new file mode 100755
+index 0000000..bad2575
+--- /dev/null
++++ b/build-scripts/updaterev.sh
+@@ -0,0 +1,36 @@
++#!/bin/sh
++#
++# Generate include/SDL_revision.h with the current source revision, if this
++# tree is a git checkout. Outside a git checkout (e.g. this vendored/exported
++# tree, which has no .git directory), leave the checked-in
++# include/SDL_revision.h untouched -- that is a valid, already-committed
++# placeholder, so this is a safe no-op rather than an error.
++
++cd "$(dirname "$0")/.." || exit 1
++
++srcdir=$(pwd)
++header="$srcdir/include/SDL_revision.h"
++
++if command -v git >/dev/null 2>&1 && git -C "$srcdir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
++    rev=$(git -C "$srcdir" describe --long --always --tags 2>/dev/null)
++    if [ -n "$rev" ]; then
++        tmp="$header.new"
++        {
++            echo "#define SDL_REVISION \"$rev\""
++            echo "#define SDL_REVISION_NUMBER 0"
++        } >"$tmp"
++        if [ -f "$header" ] && cmp -s "$tmp" "$header"; then
++            rm -f "$tmp"
++        else
++            mv -f "$tmp" "$header"
++        fi
++        exit 0
++    fi
++fi
++
++# Not a git checkout (or git unavailable): keep the existing header as-is.
++test -f "$header" || {
++    echo "#define SDL_REVISION \"unknown-0:0000000000000000000000000000000000000000\"" >"$header"
++    echo "#define SDL_REVISION_NUMBER 0" >>"$header"
++}
++exit 0

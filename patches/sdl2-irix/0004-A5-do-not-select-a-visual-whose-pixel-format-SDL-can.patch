@@ -1,0 +1,109 @@
+From 7275479acea353f949b2735acd6410444f2c11c7 Mon Sep 17 00:00:00 2001
+From: Milan Malich <kulich.bulich@seznam.cz>
+Date: Tue, 25 Aug 2026 10:15:33 +0200
+Subject: [PATCH 4/9] A5: do not select a visual whose pixel format SDL cannot
+ name
+
+get_visualinfo() matches by class in a fixed deepest-colour-first order:
+DirectColor, TrueColor, PseudoColor, StaticColor. That is right from 15 bpp
+up and actively harmful at depth 8.
+
+An X server may export an 8-bit TrueColor visual alongside the 8-bit
+PseudoColor one -- the SGI X server does, visual 0x25 -- and TrueColor
+being tried first meant it won. But SDL has exactly one 8-bit packed
+format, RGB332, so unless that visual's masks are precisely
+0xE0/0x1C/0x03, X11_GetPixelFormatFromVisualInfo returns
+SDL_PIXELFORMAT_UNKNOWN. Meanwhile the PseudoColor visual standing right
+next to it maps cleanly to SDL_PIXELFORMAT_INDEX8 and carries a full
+256-entry palette.
+
+Nothing downstream reconsiders the choice, so the unusable visual reached
+X11_CreateWindowFramebuffer and failed there with "Unknown window pixel
+format", which the application saw as SDL_CreateRenderer's generic
+"Couldn't find matching render driver".
+
+New match_usable_visual() wraps X11_XMatchVisualInfo and additionally
+requires the result to map to a known pixel format. Written as a general
+filter rather than a depth-8 special case, so any future class/depth/mask
+combination SDL cannot represent is skipped too.
+
+Note the deliberate SECOND PASS repeating upstream's unchecked matching.
+A first version without it turned a late, specific failure into
+"No available displays" at SDL_Init, because returning -1 makes
+X11_InitModes drop the screen outright -- strictly worse and far more
+confusing than the error it replaced. A filter must never leave things
+worse than no filter at all.
+
+Generic X11 backend bug, not platform-specific.
+---
+ src/video/x11/SDL_x11modes.c | 50 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/src/video/x11/SDL_x11modes.c b/src/video/x11/SDL_x11modes.c
+index d617652..c40df67 100644
+--- a/src/video/x11/SDL_x11modes.c
++++ b/src/video/x11/SDL_x11modes.c
+@@ -42,6 +42,39 @@
+ /* #define XRANDR_DISABLED_BY_DEFAULT */
+ 
+ 
++/*
++ * Match a visual of this depth and class, but only accept it if SDL can
++ * actually name its pixel format.
++ *
++ * The class preference order below is written deepest-colour-first, which is
++ * right at 15 bpp and up but wrong at 8: an X server may well export an 8-bit
++ * *TrueColor* visual alongside the 8-bit PseudoColor one, and TrueColor being
++ * tried first meant it won. SDL has exactly one 8-bit packed format, RGB332, so
++ * unless that visual's channel masks happen to be 0xE0/0x1C/0x03,
++ * X11_GetPixelFormatFromVisualInfo returns SDL_PIXELFORMAT_UNKNOWN -- while the
++ * PseudoColor visual standing right next to it would have mapped cleanly to
++ * SDL_PIXELFORMAT_INDEX8 and given a full 256-entry palette besides.
++ *
++ * Nothing downstream re-examines the choice, so the bad visual propagated all
++ * the way to X11_CreateWindowFramebuffer, which failed with "Unknown window
++ * pixel format" -- surfacing to the application as SDL_CreateRenderer's generic
++ * "Couldn't find matching render driver". Observed on IRIX 6.5 / SGI Newport
++ * with an 8-bit desktop: visual 0x25, TrueColor, depth 8.
++ *
++ * Checking here rather than reordering the classes keeps the intent general: any
++ * visual SDL cannot represent is skipped, whatever the depth or class.
++ */
++static SDL_bool
++match_usable_visual(Display * display, int screen, int depth, int class,
++                    XVisualInfo * vinfo)
++{
++    if (!X11_XMatchVisualInfo(display, screen, depth, class, vinfo)) {
++        return SDL_FALSE;
++    }
++    return X11_GetPixelFormatFromVisualInfo(display, vinfo) !=
++           SDL_PIXELFORMAT_UNKNOWN;
++}
++
+ static int
+ get_visualinfo(Display * display, int screen, XVisualInfo * vinfo)
+ {
+@@ -64,6 +97,23 @@ get_visualinfo(Display * display, int screen, XVisualInfo * vinfo)
+     }
+ 
+     depth = DefaultDepth(display, screen);
++
++    /* First pass: only visuals whose pixel format SDL can actually name. */
++    if ((X11_UseDirectColorVisuals() &&
++         match_usable_visual(display, screen, depth, DirectColor, vinfo)) ||
++        match_usable_visual(display, screen, depth, TrueColor, vinfo) ||
++        match_usable_visual(display, screen, depth, PseudoColor, vinfo) ||
++        match_usable_visual(display, screen, depth, StaticColor, vinfo)) {
++        return 0;
++    }
++
++    /* Second pass: upstream's unchecked matching. Reaching here means no visual
++       at this depth maps to a known pixel format, so whatever we return will
++       fail later -- but failing later, the way it always did, beats failing
++       here: returning -1 makes X11_InitModes drop the screen entirely and the
++       application gets "No available displays", which is both a worse outcome
++       and a far more confusing one than the original error. A filter must never
++       leave things worse than no filter at all. */
+     if ((X11_UseDirectColorVisuals() &&
+          X11_XMatchVisualInfo(display, screen, depth, DirectColor, vinfo)) ||
+         X11_XMatchVisualInfo(display, screen, depth, TrueColor, vinfo) ||

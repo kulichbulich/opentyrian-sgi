@@ -1,0 +1,71 @@
+From a9e78073812b9baa22e71b36478f792fba2a06f1 Mon Sep 17 00:00:00 2001
+From: Milan Malich <kulich.bulich@seznam.cz>
+Date: Tue, 25 Aug 2026 10:14:40 +0200
+Subject: [PATCH 2/9] A3: stop SDL_GetTicks() reading IRIX's wrapping cycle
+ counter
+
+SDL_MONOTONIC_CLOCK fell back to CLOCK_SGI_CYCLE whenever
+CLOCK_MONOTONIC_RAW was undefined. On IRIX 6.5 that fallback is always
+taken -- sys/ptimers.h defines exactly CLOCK_REALTIME, CLOCK_SGI_CYCLE and
+CLOCK_SGI_FAST, so neither monotonic clock exists -- and CLOCK_SGI_CYCLE is
+the wrong one to pick despite the promising name.
+
+It is the free-running hardware cycle counter and it WRAPS. Its width is a
+runtime property, syssgi(SGI_CYCLECNTR_SIZE), and it is narrow on
+Indy-class hardware. SDL_GetTicks() subtracts a stored start timespec from
+the current one, so every wrap makes that difference negative and the
+Uint32 result jump by an arbitrary amount:
+
+  forward   every frame deadline is already in the past -> pacing loops spin
+  backward  the next deadline is far in the future      -> everything stalls
+
+Both present as a hang, in opposite directions, and both are intermittent
+because they depend on where in the counter's period the process started.
+
+Two changes:
+
+  - prefer CLOCK_MONOTONIC when CLOCK_MONOTONIC_RAW is absent; upstream
+    skipped straight past it, which is a bug on any platform having only
+    the former.
+  - fall back to CLOCK_REALTIME rather than CLOCK_SGI_CYCLE. REALTIME is
+    settable in principle and so not strictly monotonic, but nothing sets
+    the clock during a run, and a rare step is far less harmful than a
+    guaranteed periodic wrap.
+
+Not a display-depth or backend issue: this affects every SDL program on
+this platform, on real hardware as much as under emulation. The audio
+thread also paces off SDL_GetTicks(), so when it strikes the sound keeps
+playing while the picture freezes -- which is why it reads as a video bug.
+---
+ src/timer/unix/SDL_systimer.c | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/timer/unix/SDL_systimer.c b/src/timer/unix/SDL_systimer.c
+index 24ef18b..f35aad3 100644
+--- a/src/timer/unix/SDL_systimer.c
++++ b/src/timer/unix/SDL_systimer.c
+@@ -57,8 +57,23 @@
+ #if HAVE_CLOCK_GETTIME
+ #ifdef CLOCK_MONOTONIC_RAW
+ #define SDL_MONOTONIC_CLOCK CLOCK_MONOTONIC_RAW
++#elif defined(CLOCK_MONOTONIC)
++#define SDL_MONOTONIC_CLOCK CLOCK_MONOTONIC
+ #else
+-#define SDL_MONOTONIC_CLOCK CLOCK_SGI_CYCLE
++/* IRIX 6.5 has neither (sys/ptimers.h defines exactly CLOCK_REALTIME,
++   CLOCK_SGI_CYCLE and CLOCK_SGI_FAST). CLOCK_SGI_CYCLE must not be used here:
++   it is the free-running hardware counter, which wraps -- its width is a
++   runtime property, syssgi(SGI_CYCLECNTR_SIZE), and on Indy-class hardware it
++   is small. SDL_GetTicks() subtracts a stored start timespec from the current
++   one, so every wrap makes that difference negative and the Uint32 result jump
++   by an arbitrary amount. Anything pacing itself off SDL_GetTicks() then either
++   spins (deadline permanently in the past) or stalls for a very long time
++   (deadline pushed far into the future) -- both of which look like a hang.
++
++   CLOCK_REALTIME does not wrap. It is settable in principle, but nothing sets
++   the clock on this target during a run, and a rare step is far less harmful
++   than a guaranteed periodic wrap. */
++#define SDL_MONOTONIC_CLOCK CLOCK_REALTIME
+ #endif
+ #endif
+ 

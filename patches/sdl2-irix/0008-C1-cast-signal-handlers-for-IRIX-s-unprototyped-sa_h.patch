@@ -1,0 +1,101 @@
+From 4c9ef7cd20a75584461a4e55314d346854804514 Mon Sep 17 00:00:00 2001
+From: Milan Malich <kulich.bulich@seznam.cz>
+Date: Tue, 25 Aug 2026 10:19:30 +0200
+Subject: [PATCH 8/9] C1: cast signal handlers for IRIX's unprototyped
+ sa_handler type
+
+IRIX 6.5's <sys/signal.h> declares both signal() and
+struct sigaction::sa_handler with a K&R-style, unprototyped handler type
+instead of POSIX's void (*)(int):
+
+    #define __sigargs                                    (empty under _SGIAPI)
+    #define __sigret_t  void
+    extern __sigret_t (*signal(int, __sigret_t (*)(__sigargs)))(__sigargs);
+    __sigret_t (*sa_handler1)(__sigargs);
+
+_SGIAPI is the default because the compiler predefines _SGI_SOURCE, so
+both want void (*)() where SDL passes void (*)(int). That is a hard
+compile error, and it stops the build in three places: the handler reset
+inside SDL_HandleSIG, the sigaction install in SDL_EventSignal_Init, and
+the signal() install in the HAVE_SIGNAL_H fallback beside it.
+
+The MIPS ABI passes the int argument in a register regardless of how the
+callee was declared, so the handler receives its signal number correctly
+either way; a cast at the call site is the standard, minimal fix used by
+portable software on IRIX, and needs no header edits or feature-test macro
+surgery.
+
+Introduced as SDL_SIGHANDLER(), guarded on __sgi and expanding to nothing
+elsewhere. Deliberately not applied unconditionally: on every other
+platform the POSIX prototype is correct and a blanket cast would hide a
+genuine mismatch.
+
+Previously carried as a `sed -i` in this port's build-sdl2.sh, applied to a
+disposable working copy. That is worth calling out as the reason for the
+move: sed exits 0 when its pattern does not match, so `set -e` never
+noticed, and any upstream reformatting of these lines would have silently
+dropped the fix and left the failure to surface at compile time -- or, for
+the getenv fix beside it, at runtime.
+---
+ src/events/SDL_quit.c | 31 ++++++++++++++++++++++++++++---
+ 1 file changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/src/events/SDL_quit.c b/src/events/SDL_quit.c
+index d210fdb..dc16f40 100644
+--- a/src/events/SDL_quit.c
++++ b/src/events/SDL_quit.c
+@@ -35,6 +35,31 @@
+ #define HAVE_SIGNAL_SUPPORT 1
+ #endif
+ 
++/* IRIX 6.5 declares signal() and struct sigaction::sa_handler with an
++   unprototyped, K&R-style handler type rather than POSIX's void (*)(int).
++   <sys/signal.h> builds both from __sigargs, which expands to nothing under
++   _SGIAPI -- the default, since the compiler predefines _SGI_SOURCE:
++
++       #define __sigargs                                    (empty)
++       #define __sigret_t  void
++       extern __sigret_t (*signal(int, __sigret_t (*)(__sigargs)))(__sigargs);
++       __sigret_t (*sa_handler1)(__sigargs);
++
++   so both want void (*)() where SDL passes void (*)(int). That is a hard
++   compile error, not a warning. The MIPS ABI passes the int argument in a
++   register regardless of how the callee was declared, so the handler is
++   invoked correctly either way and a cast at the call site is the standard,
++   minimal fix used by portable software on IRIX -- no header or feature-test
++   macro surgery needed.
++
++   Deliberately NOT applied unconditionally: on every other platform the
++   POSIX prototype is correct and casting would hide a real mismatch. */
++#ifdef __sgi
++#define SDL_SIGHANDLER(fn) ((void (*)(void))(fn))
++#else
++#define SDL_SIGHANDLER(fn) (fn)
++#endif
++
+ #ifdef HAVE_SIGNAL_SUPPORT
+ static SDL_bool disable_signals = SDL_FALSE;
+ static SDL_bool send_quit_pending = SDL_FALSE;
+@@ -51,7 +76,7 @@ static void
+ SDL_HandleSIG(int sig)
+ {
+     /* Reset the signal handler */
+-    signal(sig, SDL_HandleSIG);
++    signal(sig, SDL_SIGHANDLER(SDL_HandleSIG));
+ 
+     /* Send a quit event next time the event loop pumps. */
+     /* We can't send it in signal handler; malloc() might be interrupted! */
+@@ -84,11 +109,11 @@ SDL_EventSignal_Init(const int sig)
+ #else
+     if ( action.sa_handler == SIG_DFL ) {
+ #endif
+-        action.sa_handler = SDL_HandleSIG;
++        action.sa_handler = SDL_SIGHANDLER(SDL_HandleSIG);
+         sigaction(sig, &action, NULL);
+     }
+ #elif HAVE_SIGNAL_H
+-    void (*ohandler) (int) = signal(sig, SDL_HandleSIG);
++    void (*ohandler) (int) = signal(sig, SDL_SIGHANDLER(SDL_HandleSIG));
+     if (ohandler != SIG_DFL) {
+         signal(sig, ohandler);
+     }

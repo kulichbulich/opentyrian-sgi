@@ -1,0 +1,47 @@
+From 1f1ae65f40f1b4ebbc3ab8b9a92ae578a6009613 Mon Sep 17 00:00:00 2001
+From: Milan Malich <kulich.bulich@seznam.cz>
+Date: Tue, 25 Aug 2026 10:19:50 +0200
+Subject: [PATCH 9/9] C2: guard the unsetenv() call in SDL_setenv's putenv
+ fallback
+
+The (HAVE_GETENV && HAVE_PUTENV && !HAVE_SETENV) implementation of
+SDL_setenv() calls unsetenv() unconditionally, with no
+#if defined(HAVE_UNSETENV) around it -- inconsistent with every other
+HAVE_* use in this file, and with the branch condition immediately above
+it, which exists precisely because the platform's environment API is
+incomplete.
+
+A platform that lacks setenv() is exactly the kind that may lack unsetenv()
+too, and IRIX 6.5 is one: configure correctly reports both as absent
+(HAVE_SETENV and HAVE_UNSETENV are both undefined in the generated
+SDL_config.h), then this branch is selected and fails to compile.
+
+Skipping the call is safe. The putenv("name=value") that follows replaces
+an existing entry per POSIX, which is the whole point of the overwrite
+path -- the unsetenv() was never doing necessary work here, only tidying.
+
+Generic bug in the fallback path, though only reachable on platforms
+without setenv(). Previously carried as a `sed -i` in this port's
+build-sdl2.sh; see C1 for why that mechanism was abandoned. This one was
+the more dangerous of the two: its sed pattern was anchored with ^ and $
+and depended on exactly twelve spaces of indentation.
+---
+ src/stdlib/SDL_getenv.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/stdlib/SDL_getenv.c b/src/stdlib/SDL_getenv.c
+index 2bdacd3..cb0b351 100644
+--- a/src/stdlib/SDL_getenv.c
++++ b/src/stdlib/SDL_getenv.c
+@@ -88,7 +88,11 @@ SDL_setenv(const char *name, const char *value, int overwrite)
+     
+     if (getenv(name) != NULL) {
+         if (overwrite) {
++#if defined(HAVE_UNSETENV)
+             unsetenv(name);
++#endif
++            /* Without unsetenv() the putenv("name=value") below still replaces
++               an existing entry, per POSIX, so skipping this is safe. */
+         } else {
+             return 0;  /* leave the existing one there. */
+         }
