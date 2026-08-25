@@ -98,9 +98,16 @@ git tag -a 0.2 -m "release 0.2"
 make release
 ```
 
-Produces two archives in `build/release/` — one complete, one without the 11 MB
-of game data — each with a single top-level directory and a generated
-`INSTALL.txt`.
+Produces two archives in `release/`, named after the tag:
+
+```
+release/opentyrian2000_v0.2.zip          binary, config, data, INSTALL.txt, COPYING
+release/opentyrian2000_v0.2-nodata.zip   the same without the 11 MB of game data
+```
+
+Each unpacks into a single directory of its own name, and carries a generated
+`INSTALL.txt`. The executable inside stays `opentyrian2000.bin`, which is what
+every instruction in this project refers to.
 
 The version is taken from the tag and compiled in, so a running binary says what
 it is:
@@ -126,7 +133,7 @@ opentyrian2000-master/    vendored game source; NEVER patched
 config/                   ready-made opentyrian.cfg variants for perf testing
 data/tyrian2000/          freeware Tyrian 2000 data (79 files)
 tools/                    guest profiling helpers for iris
-release/                  INSTALL.txt template used by `make release`
+release/                  INSTALL.txt template, and where the archives land
 doc/                      research notes
 lib/, build/              generated; both gitignored
 ```

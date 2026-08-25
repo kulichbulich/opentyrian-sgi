@@ -496,9 +496,22 @@ sgi_deploy: deploy
 #
 # ALLOW_DIRTY=1 skips the checks for dry runs. The version then carries git's own
 # "-dirty" suffix, so a test archive can never be mistaken for a real one.
-RELEASE_DIR   = $(BUILD_ROOT)/release
-RELEASE_NAME  = opentyrian2000-sgi-$(PORT_VERSION)
-RELEASE_STAGE = $(RELEASE_DIR)/$(RELEASE_NAME)
+#
+# The finished archives land in release/ while the staging tree they are built
+# from stays under build/. That split follows this project's own rule that
+# build/ holds disposable working state and never a final deliverable -- the
+# zips are the deliverable, so they belong outside it.
+#
+# release/ therefore holds both a tracked source file (INSTALL.txt.in) and
+# generated archives; .gitignore covers the latter by pattern.
+RELEASE_DIR       = $(PROJECT_ROOT)/release
+RELEASE_STAGE_DIR = $(BUILD_ROOT)/release
+
+# v-prefixed, with any v the tag already carries stripped first, so a tag of
+# either "0.2" or "v0.2" yields exactly one v and never "vv0.2".
+RELEASE_VERSION = v$(patsubst v%,%,$(PORT_VERSION))
+RELEASE_NAME    = opentyrian2000_$(RELEASE_VERSION)
+RELEASE_STAGE   = $(RELEASE_STAGE_DIR)/$(RELEASE_NAME)
 
 release:
 ifneq ($(BUILD_TYPE),release)
@@ -530,22 +543,24 @@ ifneq ($(ALLOW_DIRTY),1)
 endif
 	@rm -rf "$(RELEASE_STAGE)"
 	@rm -f "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip"
+	@mkdir -p "$(RELEASE_DIR)"
 	@$(MAKE) --no-print-directory deploy DEPLOY_TARGET_DIR="$(RELEASE_STAGE)" RELEASE_STAGING=1
-	@sed -e 's|@VERSION@|$(PORT_VERSION)|g' \
+	@sed -e 's|@VERSION@|$(RELEASE_VERSION)|g' \
 	     -e 's|@COMMIT_DATE@|$(COMMIT_DATE)|g' \
 	     -e 's|@SDL_REVISION@|$(SDL_REVISION)|g' \
 	     -e 's|@TYRIAN_DIR@|$(TYRIAN_DIR)|g' \
-	     $(PROJECT_ROOT)/release/INSTALL.txt.in > "$(RELEASE_STAGE)/INSTALL.txt"
+	     $(RELEASE_DIR)/INSTALL.txt.in > "$(RELEASE_STAGE)/INSTALL.txt"
 	@cp -f $(PROJECT_ROOT)/opentyrian2000-master/COPYING "$(RELEASE_STAGE)/COPYING"
-	@# Zipped from RELEASE_DIR so the archive carries a single top-level
-	@# directory -- unpacking must not scatter 80 files into someone's cwd.
-	@cd "$(RELEASE_DIR)" && zip -q -r "$(RELEASE_NAME).zip" "$(RELEASE_NAME)"
-	@cd "$(RELEASE_DIR)" && zip -q -r "$(RELEASE_NAME)-nodata.zip" "$(RELEASE_NAME)" \
+	@# Zipped from the staging dir's parent so the archive carries a single
+	@# top-level directory -- unpacking must not scatter 80 files into someone's
+	@# cwd. The archive itself is written to RELEASE_DIR with an absolute path.
+	@cd "$(RELEASE_STAGE_DIR)" && zip -q -r "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_NAME)"
+	@cd "$(RELEASE_STAGE_DIR)" && zip -q -r "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" "$(RELEASE_NAME)" \
 	     -x "$(RELEASE_NAME)/data/*"
 	@echo
-	@echo "Release $(PORT_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)):"
-	@echo "  $(RELEASE_DIR)/$(RELEASE_NAME).zip         $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)  with data"
-	@echo "  $(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" | cut -f1)  without data"
+	@echo "Release $(RELEASE_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)) in release/:"
+	@echo "  $(RELEASE_NAME).zip         $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)  with data"
+	@echo "  $(RELEASE_NAME)-nodata.zip  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" | cut -f1)  without data"
 
 #
 # Removes BOTH build types, not just the one BUILD_TYPE currently names --

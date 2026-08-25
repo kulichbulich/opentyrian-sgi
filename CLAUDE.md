@@ -46,7 +46,7 @@ make                   # Stage 2  -> opentyrian2000.bin      (the game, network 
 make debug             #          -> opentyrian2000-debug.bin (-O0 -g3, asserts on)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
 make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
-make release           #          -> two zips in build/release/ (needs a tag)
+make release           #          -> two zips in release/ (needs a tag)
 ```
 
 `build-sdl2.sh` fails with the exact `git submodule` command to run if the
@@ -160,7 +160,10 @@ SDL-CHANGES.md             # what each SDL2 commit changes and why; which of the
                             # form one chain that must not be split up
 compat/sgi_version.c       # the startup version banner; the only TU that includes
                             # the generated build/obj/sgi_version.h
-release/INSTALL.txt.in     # template for the INSTALL.txt `make release` ships
+release/                   # INSTALL.txt.in template (tracked) AND the archives
+                            # `make release` writes here (gitignored by pattern).
+                            # The zips are deliverables, so they deliberately do
+                            # not live under build/; only their staging tree does.
 config/                    # ready-made opentyrian.cfg variants for video perf testing
 tools/iris-sample.sh       # samples the guest's instruction traceback from a running
                             # iris (freezes the guest per sample -- see "Profiling")
@@ -309,16 +312,28 @@ lightweight ones work fine.
 
 ### `make release`
 
-Builds, stages via `deploy`, and packs two archives into `build/release/`:
+Builds, stages via `deploy`, and packs two archives into `release/`:
 
 | file | contents |
 | --- | --- |
-| `opentyrian2000-sgi-<ver>.zip` | binary, config, **data**, INSTALL.txt, COPYING |
-| `opentyrian2000-sgi-<ver>-nodata.zip` | the same without the 11 MB of game data |
+| `opentyrian2000_v<ver>.zip` | binary, config, **data**, INSTALL.txt, COPYING |
+| `opentyrian2000_v<ver>-nodata.zip` | the same without the 11 MB of game data |
 
-Both carry a single top-level directory, so unpacking cannot scatter 80 files
-into someone's working directory. `INSTALL.txt` is generated from
-`release/INSTALL.txt.in` with the version substituted in.
+Both carry a single top-level directory of the same name, so unpacking cannot
+scatter 80 files into someone's working directory. `INSTALL.txt` is generated
+from `release/INSTALL.txt.in` with the version substituted in.
+
+The executable inside keeps the plain name `opentyrian2000.bin` — every
+instruction in this project and in INSTALL.txt refers to it, and versioning the
+executable itself would leave all of them wrong.
+
+`RELEASE_VERSION` always carries exactly one `v`: it strips any the tag already
+has, so tags of either `0.2` or `v0.2` produce `opentyrian2000_v0.2.zip` and
+never `vv0.2`.
+
+Note the split of directories: the archives land in `release/` while the tree
+they are built from stays in `build/release/`. That follows this project's own
+rule that `build/` holds disposable working state and never a final deliverable.
 
 It is **strict on purpose**, and refuses to run unless:
 

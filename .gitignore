@@ -14,6 +14,10 @@
 /opentyrian2000-debug.bin
 /opentyrian2000-debug.lst
 
+# `make release` output. release/ is a tracked directory -- INSTALL.txt.in lives
+# there -- but the archives it produces are build products and can be several MB.
+/release/*.zip
+
 # `make sdl-patches` output. Generated on demand from the submodule, never
 # committed: the submodule is the record, and a checked-in copy would go stale
 # the first time someone commits there and forgets to regenerate.
