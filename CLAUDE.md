@@ -757,6 +757,16 @@ rather than the throttle. The 4x software figure is as flat as a reading gets --
 7.1, 7.2, 7.2, 7.1, 7.3 for thirty consecutive intervals -- which is what being
 comprehensively renderer-bound looks like.
 
+**Fullscreen, once it worked**, on the same machine: 3x (960×600 centred on a
+1280×1024 desktop), attract-mode demo, ~4700 consecutive frames --
+**30.3 to 32.8 fps, sitting on 31**. That is the first sustained fullscreen
+number from the target, and the spread is the interesting part: 2.5 fps across
+eighty intervals. Read it as a floor rather than a ceiling, though -- it is
+close enough to the 34.8 fps Normal cap that some of the gap may be the
+throttle, and `gameSpeed` was not pinned for that run. To get a number that
+means something, set Pentium Hyper first; see "Fix `gameSpeed` before comparing
+anything" below.
+
 Two things fall out of it, and the second matters more than the headline:
 
 - The spike predicted 13.9 ms saved and the game got 8.6. The difference is
@@ -862,12 +872,42 @@ threading at all and SDL's call does nothing.
 
 ### Constraints and how it gives up
 
-`rectzoom` is integer pixel replication, so only None/2x/3x/4x qualify;
-Scale2x/Scale3x/hqNx interpolate. If the player picks one of those mid-run,
+`rectzoom` is integer pixel replication, so only 1x/2x/3x/4x qualify;
+Scale2x/Scale3x/hqNx interpolate. With `TRIM_SCALERS` (the default) those are
+not in the menu at all, so this is now a defence rather than a live path — but
+it stays, because `TRIM_SCALERS=0` puts them back. If the player picks one,
 `sgi_glzoom_release()` calls `GLXunlink` and stays on the software path **for the
 rest of the session** — SDL drawing into a window IRIS GL is still bound to is a
 combination nobody has tested, and a one-way surrender means the failure modes
 do not depend on the order things were pressed in.
+
+**The window may be larger than the picture, and usually is in fullscreen** —
+`lrectwrite` then draws at a centred offset and the area around it is cleared
+once, on the geometry change. Note what `sgi_glzoom_active()` deliberately does
+*not* test: the window size. It did, briefly, and that cost a whole session of
+hardware zoom on the O2 — SDL's size is stale for a moment at the fullscreen
+switch, the predicate went false, and the caller took that for a player choice
+and surrendered permanently. Geometry belongs in `reconfigure()`, which asks the
+X server; a window genuinely smaller than the picture just clamps the offset to
+zero and lets GL clip, which is what `SDL_RenderCopy` would have done with a
+negative `dst_rect.x` anyway.
+
+**Both the window size and the zoom change at run time, and both have to be
+pushed back into IRIS GL.** `SDL_SetWindowSize()` resizes the X window under a
+window `GLXlink` is already bound to, and GL keeps drawing into the extent it
+was given at bind time. That was the Scaler menu item looking broken: 2x → 4x
+delivered a quadruple-size picture into a rectangle still the size of the old
+window, and 4x → 2x left three quarters of the old frame on screen.
+`reconfigure()` in `compat/sgi_glzoom.c` re-runs `GLXwinset`, resets
+`viewport`/`scrmask`, re-issues `rectzoom` and clears — and it takes the size
+from `XGetWindowAttributes`, not from SDL, because the drawable is what GL clips
+against and SDL's idea of it is the one that can be wrong. The *trigger* is
+still SDL's size, which is free to read; the X round trip happens only on a
+change.
+
+`viewport`, `scrmask`, `cpack` and `clear` are looked up as **optional**
+symbols. They matter only for the borders, and giving up the whole hardware path
+because one of them is missing would trade a large win for a cosmetic one.
 
 Two knobs, and they mean different things: `make GL_ZOOM=0` removes the code;
 `SGI_NO_GL_ZOOM=1` in the environment disables it at runtime. The second exists
@@ -1200,8 +1240,36 @@ desktop comes back 16 px short and the 4x picture quietly loses a strip — and 
 been doing so all along. Undecorated, the frame is the client and the size asked
 for is the size given.
 
+That also killed a rule this port had just introduced. `sgi_glzoom_active()`
+used to require the window to hold the picture, and at the moment of the
+fullscreen switch SDL's stale 1264×800 made that false — which the caller read
+as *the player chose something incompatible* and surrendered the hardware path
+for the whole session. **Sizes are transient and SDL's copy of them is not even
+reliable**, so the predicate now tests only what the player chose, scaler and
+scaling mode, and geometry lives entirely in `reconfigure()`, which asks the X
+server and clamps the offsets. The general lesson: a one-way surrender must be
+keyed on a deliberate choice, never on a value that is briefly wrong during a
+transition.
+
+**A reparent is not a resize, and IRIS GL has to be told.** `GLXlink` binds GL to
+a drawable *in a place*, not to an ID, so a binding made before the window moved
+is to where the window used to be — which looks exactly like nothing being
+drawn. `reconfigure()` therefore watches the window's parent (`XQueryTree`) and
+does a full `GLXunlink` + `GLXlink` + `GLXwinset` when it changes, while a plain
+resize — what the Scaler menu does, and what is measured working — keeps the
+cheap `GLXwinset`. In practice the parent changes once, at startup, when 4Dwm
+frames the window; the fullscreen path no longer reparents anything, so it goes
+through `GLXwinset` like a scaler change. A plain move is covered by that too:
+`init_scaler()` re-centres the window on every scaler change and the measured
+2x↔4x switching works. Every winset also re-applies
+`dither`/`pixmode`, because whether that state is per-drawable is undocumented
+and losing it is invisible until the picture comes out stippled.
+
 The compat side also has to cope with a window larger than the picture, which is
-what the offset in `sgi_lock_texture()` is for; see "8-bit palette output" above.
+what the offset in `sgi_lock_texture()` is for; see "8-bit palette output" and
+"Hardware zoom" above. All three rungs of the display ladder stay available in
+fullscreen — the alternative was falling back to the double-copy texture path
+exactly where the pixel count is highest.
 
 **When fullscreen misbehaves, the log now answers it in one line.**
 `report_geometry()` prints on every change of window size, scaler, scaling mode

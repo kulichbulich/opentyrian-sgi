@@ -112,9 +112,21 @@ static void (*p_pixmode)(long, long);
 static void (*p_dither)(long);
 static void (*p_finish)(void);
 
+/*
+ * Wanted, but not worth giving up hardware zoom over. They are needed only when
+ * the window is bigger than the picture -- to re-aim the drawing area after a
+ * resize and to paint the letterbox borders black. Without them a fullscreen or
+ * resized window would keep whatever was around the picture before, which is
+ * ugly; falling all the way back to the software path over that would be worse.
+ */
+static void (*p_viewport)(Screencoord, Screencoord, Screencoord, Screencoord);
+static void (*p_scrmask)(Screencoord, Screencoord, Screencoord, Screencoord);
+static void (*p_cpack)(unsigned long);
+static void (*p_clear)(void);
+
 static SDL_bool load_gl_library(void)
 {
-	static const struct { const char *name; void **slot; } wanted[] = {
+	static const struct { const char *name; void **slot; } required[] = {
 		{ "GLXgetconfig", (void **)&p_GLXgetconfig },
 		{ "GLXlink",      (void **)&p_GLXlink      },
 		{ "GLXunlink",    (void **)&p_GLXunlink    },
@@ -124,6 +136,12 @@ static SDL_bool load_gl_library(void)
 		{ "pixmode",      (void **)&p_pixmode      },
 		{ "dither",       (void **)&p_dither       },
 		{ "finish",       (void **)&p_finish       },
+	};
+	static const struct { const char *name; void **slot; } optional[] = {
+		{ "viewport",     (void **)&p_viewport     },
+		{ "scrmask",      (void **)&p_scrmask      },
+		{ "cpack",        (void **)&p_cpack        },
+		{ "clear",        (void **)&p_clear        },
 	};
 
 	if (gl_lib != NULL)
@@ -139,15 +157,23 @@ static SDL_bool load_gl_library(void)
 		return SDL_FALSE;
 	}
 
-	for (unsigned i = 0; i < sizeof wanted / sizeof *wanted; ++i)
+	for (unsigned i = 0; i < sizeof required / sizeof *required; ++i)
 	{
-		*wanted[i].slot = dlsym(gl_lib, wanted[i].name);
-		if (*wanted[i].slot == NULL)
+		*required[i].slot = dlsym(gl_lib, required[i].name);
+		if (*required[i].slot == NULL)
 		{
-			glz_log("libgl.so has no '%s'; not using hardware zoom", wanted[i].name);
+			glz_log("libgl.so has no '%s'; not using hardware zoom", required[i].name);
 			gl_lib = NULL;
 			return SDL_FALSE;
 		}
+	}
+
+	for (unsigned i = 0; i < sizeof optional / sizeof *optional; ++i)
+	{
+		*optional[i].slot = dlsym(gl_lib, optional[i].name);
+		if (*optional[i].slot == NULL)
+			glz_log("libgl.so has no '%s'; letterbox borders will not be"
+			        " repainted", optional[i].name);
 	}
 
 	return SDL_TRUE;
@@ -195,7 +221,53 @@ static Uint32 *staging;              /* 320x200 in cpack order             */
 static Uint32 cpack_palette[256];
 static Uint32 cached_rgb[256];
 static SDL_bool palette_valid;
-static int last_zoom;
+
+/* What the framebuffer is currently set up for. Any disagreement with the live
+   window size or scaler means the drawing area and the zoom factor have to be
+   re-established before the next lrectwrite -- see reconfigure(). */
+static int cfg_win_w, cfg_win_h, cfg_zoom;
+static int off_x, off_y;
+
+/* Whose child the window was when IRIS GL was last bound to it. SDL's legacy
+   fullscreen reparents the window into an override-redirect cover window, and a
+   binding made before that is to a drawable in a different place on the screen
+   -- see reconfigure(). */
+static Window cfg_parent;
+
+/*
+ * Pixel-transfer state, re-applied after every winset.
+ *
+ * Whether any of this is per-drawable rather than global is not documented
+ * anywhere this port could find, and the difference is invisible until a resize
+ * silently drops it -- a dithered or shredded picture, with nothing in the log
+ * to say why. Four calls on a geometry change cost nothing; being wrong about it
+ * costs a trip to the hardware to find out.
+ */
+static void gl_setup_state(void)
+{
+	/* Not optional: lrectwrite output is dithered unless this is off, which
+	   would turn flat game colours into stipple. */
+	p_dither(DT_OFF);
+	p_pixmode(PM_TTOB, 1);          /* our rows run top to bottom          */
+	p_pixmode(PM_SIZE, 32);         /* packed pixels, not colour indices   */
+	p_pixmode(PM_STRIDE, SRC_W);    /* 32-bit words per source row         */
+}
+
+/* Who the window's parent currently is, or None if the question cannot be
+   answered. Used only to notice a reparent. */
+static Window window_parent(void)
+{
+	Window root, parent, *children = NULL;
+	unsigned int n = 0;
+
+	if (!XQueryTree(bound_dpy, bound_win, &root, &parent, &children, &n))
+		return None;
+
+	if (children != NULL)
+		XFree(children);
+
+	return parent;
+}
 
 /* --------------------------------------------------------------- the probe */
 
@@ -401,14 +473,12 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
 		return SDL_FALSE;
 	}
 
-	/* Not optional: lrectwrite output is dithered unless this is off, which
-	   would turn flat game colours into stipple. */
-	p_dither(DT_OFF);
-	p_pixmode(PM_TTOB, 1);          /* our rows run top to bottom          */
-	p_pixmode(PM_SIZE, 32);         /* packed pixels, not colour indices   */
-	p_pixmode(PM_STRIDE, SRC_W);    /* 32-bit words per source row         */
+	gl_setup_state();
 
-	last_zoom = 0;
+	/* Nothing configured yet: the first present reconfigures, whatever the
+	   window turns out to be. */
+	cfg_win_w = cfg_win_h = cfg_zoom = 0;
+	cfg_parent = window_parent();
 	palette_valid = SDL_FALSE;
 	state = GLZ_READY;
 	glz_log("bind: ready -- hardware replication is live");
@@ -421,7 +491,8 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
    Everything else in that table interpolates. */
 static SDL_bool is_replicating_scaler(const char *name)
 {
-	return (SDL_strcmp(name, "None") == 0 ||
+	return (SDL_strcmp(name, "1x")   == 0 ||
+	        SDL_strcmp(name, "None") == 0 ||   /* upstream's name for 1x */
 	        SDL_strcmp(name, "2x")   == 0 ||
 	        SDL_strcmp(name, "3x")   == 0 ||
 	        SDL_strcmp(name, "4x")   == 0) ? SDL_TRUE : SDL_FALSE;
@@ -429,7 +500,7 @@ static SDL_bool is_replicating_scaler(const char *name)
 
 SDL_bool sgi_glzoom_active(void)
 {
-	int window_w = 0, window_h = 0, zoom;
+	int zoom;
 
 	if (state != GLZ_READY || main_window == NULL || scaling_mode != SCALE_CENTER)
 		return SDL_FALSE;
@@ -450,11 +521,20 @@ SDL_bool sgi_glzoom_active(void)
 	if (!is_replicating_scaler(scalers[scaler].name))
 		return SDL_FALSE;
 
-	SDL_GetWindowSize(main_window, &window_w, &window_h);
-	if (window_w != (int)scalers[scaler].width ||
-	    window_h != (int)scalers[scaler].height)
-		return SDL_FALSE;
-
+	/*
+	 * Deliberately NOT a test on the window size.
+	 *
+	 * It was, and that cost the hardware path a whole session on the O2: at the
+	 * moment the game goes fullscreen SDL's idea of the window is briefly the
+	 * old one, this returned false, and the caller took that for the player
+	 * having chosen something incompatible and surrendered permanently. Sizes
+	 * are transient and SDL's copy of them is not even reliable -- 4Dwm clamped
+	 * a 1280-wide request to 1264, measured -- so geometry belongs in
+	 * reconfigure(), which asks the X server and clamps the offsets.
+	 *
+	 * What is left here is only what the player chose, which is exactly what a
+	 * one-way surrender should be keyed on.
+	 */
 	zoom = (int)scalers[scaler].width / vga_width;
 	return (zoom >= 1 && zoom <= 4) ? SDL_TRUE : SDL_FALSE;
 }
@@ -462,7 +542,8 @@ SDL_bool sgi_glzoom_active(void)
 /*
  * Give up for the rest of the session.
  *
- * Reached when the player selects a scaler this path cannot do. SDL would then
+ * Reached when the picture stops being something this path can deliver -- a
+ * scaler that interpolates, or a scaling mode that stretches. SDL would then
  * want to draw into a window IRIS GL is still bound to, which is a combination
  * nobody has tested; unlinking first is cheap and removes the question. The
  * decision is deliberately one-way -- re-binding on every menu change would
@@ -470,15 +551,26 @@ SDL_bool sgi_glzoom_active(void)
  */
 void sgi_glzoom_release(void)
 {
+	const char *why;
+
 	if (state != GLZ_READY)
 		return;
+
+	/* Name the actual reason. The predicate has two arms and this used to blame
+	   the scaler for both, which sends anyone reading the log after a
+	   scaling-mode change looking in the wrong place. Both arms are player
+	   choices -- nothing transient can reach here any more, which is the point:
+	   this surrender is for the rest of the session. */
+	if (scaling_mode != SCALE_CENTER)
+		why = "scaling mode is not 'Center'";
+	else
+		why = "scaler is not integer replication";
 
 	p_GLXunlink(bound_dpy, bound_win);
 	state = GLZ_OFF;
 
-	printf("gl-zoom: scaler '%s' is not integer replication -- released the"
-	       " hardware path for this session\n", scalers[scaler].name);
-	fflush(stdout);
+	glz_log("%s ('%s' / '%s') -- released the hardware path for this session",
+	        why, scalers[scaler].name, scaling_mode_names[scaling_mode]);
 }
 
 /*
@@ -531,19 +623,157 @@ void sgi_glzoom_convert(SDL_Surface *src_surface)
 	}
 }
 
+/*
+ * Re-establish everything that depends on the window's geometry or the zoom.
+ *
+ * Both change at run time and both used to be ignored, which is what made the
+ * Scaler menu item look broken: SDL_SetWindowSize() resizes the X window under
+ * a window IRIS GL is still bound to, and GL keeps drawing into the area it was
+ * given when GLXlink ran. Picking 4x after 2x therefore delivered a
+ * quadruple-size picture into a rectangle still the size of the old window, and
+ * picking 2x after 4x left three quarters of the old frame on screen.
+ *
+ * The size is taken from X rather than from SDL_GetWindowSize(), because the
+ * only size that can be wrong here is SDL's -- the drawable is what GL clips
+ * against. One round trip per geometry change is nothing; per frame it would
+ * not be, which is why the SDL size is what triggers the check.
+ */
+static void reconfigure(int zoom, int sdl_w, int sdl_h)
+{
+	XWindowAttributes attr;
+	int win_w, win_h;
+
+	/* Remember what triggered this, not what X reported: if the two ever
+	   disagree, comparing against X's answer would re-trigger on every frame
+	   and put a server round trip in the frame loop. */
+	cfg_win_w = sdl_w;
+	cfg_win_h = sdl_h;
+	cfg_zoom = zoom;
+
+	if (!XGetWindowAttributes(bound_dpy, bound_win, &attr))
+		return;
+
+	win_w = attr.width;
+	win_h = attr.height;
+
+	/*
+	 * A reparent is not a resize, and GLXwinset is not enough for it.
+	 *
+	 * SDL's legacy fullscreen -- the path a non-EWMH window manager such as
+	 * 4Dwm forces -- moves the window into an override-redirect cover window.
+	 * IRIS GL was linked to that window while it was somewhere else on the
+	 * screen and under a different parent, and a binding is to a drawable in a
+	 * place, not to an ID. So notice the new parent and link again from
+	 * scratch; anything less risks GL happily drawing where the window used to
+	 * be, which looks exactly like nothing being drawn at all.
+	 *
+	 * Only on an actual reparent. A plain resize -- which is what the Scaler
+	 * menu does -- is handled by winset, and that is measured to work; relinking
+	 * there as well would put an untested step on the path that is known good.
+	 */
+	{
+		const Window parent = window_parent();
+
+		if (parent != cfg_parent)
+		{
+			GLXconfig *cfg, *p;
+			int visid = 0, cmapid = 0;
+
+			glz_log("window was reparented (%#lx -> %#lx); relinking IRIS GL",
+			        (unsigned long)cfg_parent, (unsigned long)parent);
+			cfg_parent = parent;
+
+			p_GLXunlink(bound_dpy, bound_win);
+
+			cfg = get_config(bound_dpy, DefaultScreen(bound_dpy), &visid, &cmapid);
+			if (cfg == NULL)
+			{
+				glz_log("relink: GLXgetconfig failed; software path from here");
+				state = GLZ_OFF;
+				return;
+			}
+
+			for (p = cfg; p->buffer != 0; ++p)
+				if (p->buffer == GLX_NORMAL && p->mode == GLX_WINDOW)
+					p->arg = (int)bound_win;
+
+			if (p_GLXlink(bound_dpy, cfg) < 0)
+			{
+				glz_log("relink: GLXlink failed; software path from here");
+				state = GLZ_OFF;
+				return;
+			}
+		}
+	}
+
+	/* Make the window current again and hand GL its new extent. Also re-apply
+	   the pixel-transfer state, which may or may not have survived. */
+	p_GLXwinset(bound_dpy, bound_win);
+	gl_setup_state();
+
+	if (p_viewport != NULL)
+		p_viewport(0, (Screencoord)(win_w - 1), 0, (Screencoord)(win_h - 1));
+	if (p_scrmask != NULL)
+		p_scrmask(0, (Screencoord)(win_w - 1), 0, (Screencoord)(win_h - 1));
+
+	p_rectzoom((float)zoom, (float)zoom);
+
+	/* Centre the picture, exactly as calc_dst_render_rect() does for
+	   SCALE_CENTER. GL's origin is the lower left and SDL's the upper left, but
+	   the offset is the same either way because it is half the difference. */
+	off_x = (win_w - SRC_W * zoom) / 2;
+	off_y = (win_h - SRC_H * zoom) / 2;
+
+	/* Only reachable if the drawable is smaller than SDL claims, which is a
+	   bug somewhere else; draw from the corner rather than off-window. */
+	if (off_x < 0)
+		off_x = 0;
+	if (off_y < 0)
+		off_y = 0;
+
+	/* Whatever was on screen before is now the wrong size or in the wrong
+	   place, and lrectwrite only touches the picture, so clear once here rather
+	   than paint borders every frame. cpack(0) is black in IRIS GL's own
+	   channel order. */
+	if (p_cpack != NULL && p_clear != NULL)
+	{
+		p_cpack(0);
+		p_clear();
+	}
+
+	glz_log("window %dx%d (SDL says %dx%d), zoom %dx,"
+	        " picture %dx%d at (%d,%d)",
+	        win_w, win_h, sdl_w, sdl_h, zoom,
+	        SRC_W * zoom, SRC_H * zoom, off_x, off_y);
+}
+
 void sgi_glzoom_present(void)
 {
 	const int zoom = (int)scalers[scaler].width / vga_width;
+	int win_w = 0, win_h = 0;
 
-	if (zoom != last_zoom)
+	/* SDL's idea of the size is free to read and changes at the same moment the
+	   real one does; the expensive, authoritative query happens only then. */
+	SDL_GetWindowSize(main_window, &win_w, &win_h);
+
+	if (zoom != cfg_zoom || win_w != cfg_win_w || win_h != cfg_win_h)
 	{
-		p_rectzoom((float)zoom, (float)zoom);
-		last_zoom = zoom;
+		reconfigure(zoom, win_w, win_h);
+
+		/* A relink can fail, and then there is nothing to draw through. Lose
+		   this frame rather than push pixels at a dead binding; the next one
+		   goes down the software ladder, which sgi_glzoom_active() now reports
+		   correctly because reconfigure() cleared the state. */
+		if (!sgi_glzoom_active())
+			return;
 	}
 
 	/* x1,y1 is the lower-left of the filled region and the zoom fills past
-	   x2/y2, so what is named here is the SOURCE extent, not the destination. */
-	p_lrectwrite(0, 0, SRC_W - 1, SRC_H - 1, (const unsigned long *)staging);
+	   x2/y2, so what is named here is the SOURCE extent offset to where the
+	   picture goes, not the destination rectangle. */
+	p_lrectwrite((Screencoord)off_x, (Screencoord)off_y,
+	             (Screencoord)(off_x + SRC_W - 1), (Screencoord)(off_y + SRC_H - 1),
+	             (const unsigned long *)staging);
 
 	/* Drain the pipe before the next frame overwrites the staging buffer. */
 	p_finish();
