@@ -85,6 +85,11 @@ submodule is missing, rather than dying somewhere inside `tar`.
   reporting interval in milliseconds; see "Measuring frame rate" below. Its output,
   like every other `video:`/`audio:`/`sgi:` line, goes to **stdout** so that
   `./opentyrian2000.bin > dump.log` captures a session.
+- `make GL_ZOOM=0` — drop the IRIS GL hardware-zoom path. Default (`=1`) lets the
+  graphics hardware do the 2x/4x pixel replication instead of the CPU: measured
+  on an O2, 2x went 22.9 → 9.1 ms/frame and 4x went 106.0 → 20.4 ms/frame.
+  Selected at **runtime**, truecolor displays only; `SGI_NO_GL_ZOOM=1` in the
+  environment turns it off without a rebuild. See "Hardware zoom" below.
 - `make MAX_FPS=0` — restore the game's stock speed caps, which top out at
   Pentium Hyper's 48.6 fps. Default (`=60`) pins the fast Game Speed modes to
   60 fps and slows anything above it. Note this changes gameplay speed, not just
@@ -173,6 +178,12 @@ compat/sgi_sdl_hooks.c     # the wrappers those macros point at (graphics-mode r
                             # rule *without* the -include above
 compat/sgi_video_scale.c   # MIPS-tuned replacement for video_scale.c's nn_32()
                             # (see FAST_NN_SCALER); another real TU, same rule
+compat/sgi_libc.c          # libm functions an older IRIX 6.5 does not export
+                            # (round/roundf) -- see "Symbols the target does not have"
+compat/sgi_timing.c        # frame rate ceiling: wraps the game's setDelaySpeed()
+                            # so the fast Game Speed modes land on MAX_FPS
+compat/sgi_glzoom.c        # IRIS GL rectzoom: hardware does the 2x/4x pixel
+                            # replication. dlopen'd, never linked -- see GL_ZOOM
 compat/sgi_hooks.h         # shared between the two compat TUs only (not the game):
                             # sgi_palette_direct_active(), which the scaler and the
                             # SDL hooks must agree on -- the 8/32-bit decision.
@@ -714,6 +725,166 @@ Two lessons worth keeping:
 constant: `config.c` sets 2, 3 or 4 from the detail setting, and `fonthand.c`
 sets it to **0** in places, which means no wait at all. Measured rates above
 34.8 fps are therefore expected in some phases, not a bug.
+
+## Hardware zoom (IRIS GL `rectzoom`) — the top rung
+
+**Measured on a real O2** with `tools/spike/`, which is the only reason any of
+this is in the tree:
+
+| zoom | CPU path | gl-zoom | of which palette | of which hardware |
+| --- | --- | --- | --- | --- |
+| 2x | 22.9 ms | **9.05 ms** | 4.40 | 4.66 |
+| 4x | 106.0 ms → 9.4 fps | **20.4 ms → 49.1 fps** | 4.34 | 16.0 |
+
+The palette pass is flat at ~4.4 ms because it is always 320×200 whatever the
+zoom — everything the zoom factor multiplies now happens in hardware. At 4x that
+is the difference between a native 1280×800 picture being unusable and being
+playable.
+
+### Confirmed in the game, on the O2
+
+A/B on one machine, 2x/Center, attract-mode demo, steady-state interval readings
+(`SGI_NO_GL_ZOOM=1` for the off run, so it is one binary and one session):
+
+| scaler | gl-zoom off | gl-zoom on | |
+| --- | --- | --- | --- |
+| 2x (640×400) | 24.9 fps / 40.2 ms | **31.6 fps / 31.6 ms** | +27%, 8.6 ms/frame |
+| 4x (1280×800) | 7.2 fps / 139 ms | **29.4 fps / 34.0 ms** | **4.1×, 105 ms/frame** |
+
+Neither 2x run is near the 34.8 fps Normal cap, so both measure the renderer
+rather than the throttle. The 4x software figure is as flat as a reading gets --
+7.1, 7.2, 7.2, 7.1, 7.3 for thirty consecutive intervals -- which is what being
+comprehensively renderer-bound looks like.
+
+Two things fall out of it, and the second matters more than the headline:
+
+- The spike predicted 13.9 ms saved and the game got 8.6. The difference is
+  `FAST_NN_SCALER`: the spike's baseline used a naive scaler, the game uses the
+  MIPS-tuned `nn_32`. Working backwards, the game's software path costs ~17.7 ms
+  where the spike's cost 22.9 — so the hand-tuned scaler is worth ~23% on real
+  hardware, against the +11% the emulator reported. Emulator figures understate
+  it, as this file has said all along for a different reason.
+- **At 2x the frame is no longer display-bound.** ~9 ms display against ~22.5 ms
+  of game logic and OPL2 synthesis: even a *free* renderer would only reach
+  ~44 fps. Further display work at this scale has almost nowhere to go, and the
+  next real lever is the audio/game side.
+- **4x is where this actually pays off.** Note what the table above says across
+  its rows rather than down its columns: with gl-zoom, 4x costs 34.0 ms against
+  2x's 31.6. **Four times the pixels for 2.4 ms a frame.**
+
+That last figure is the real result, and it follows from the shape of the work
+rather than from luck: the CPU's share is the palette pass, which is 320×200 and
+therefore the same at every scale, and the game logic does not care about
+resolution either. Only the hardware blit grows with the pixel count, and the
+hardware is good at it. Resolution is close to free now.
+
+**A native 1280×800 picture on an O2 is the headline outcome of all of this** —
+a mode the spike's software baseline ran at 9.4 fps.
+
+The display path is now a three-rung ladder, chosen per frame at runtime:
+
+1. **gl-zoom** — `nn_32` only converts the palette into a 320×200 staging
+   buffer; `rectzoom` + `lrectwrite` replicate and deliver it. Truecolor only.
+2. **direct surface** — the scaler writes into the window surface, 8-bit indices
+   or 32-bit pixels, and `SDL_RenderCopy` becomes a no-op.
+3. **stock** — texture, `SDL_RenderCopy`, `SDL_RenderPresent`.
+
+The startup report names which one is live:
+
+```
+video: window surface SDL_PIXELFORMAT_RGB888, texture … -- gl-zoom, hardware replication, texture unused
+```
+
+### Three things that were measured, not assumed
+
+- **IRIS GL will not bind to an arbitrary window.** `GLXlink` failed on the
+  screen's default visual (`0x32`, depth 24, TrueColor) while succeeding on
+  `GLXgetconfig`'s (`0x36`, depth 24, TrueColor). Same depth, same class, still
+  refused. That is why `sgi_glzoom_probe()` has to run on a private X connection
+  **before** `SDL_CreateWindow` and set `SDL_VIDEO_X11_VISUALID` — SDL offers no
+  other way to choose. It only ever forces a visual SDL can name (depth-24/32
+  TrueColor): `SDL_x11modes.c:81` takes a forced visual *without* running it past
+  `match_usable_visual`, so an unnameable one would sail through selection and
+  fail later in `X11_CreateWindowFramebuffer` with "Unknown window pixel format",
+  which surfaces as `SDL_CreateRenderer` failing and the game exiting.
+- **The channel order is `0xAABBGGRR`**, IRIS GL's own `cpack()` order with red
+  in the low byte — not what `rgb_palette[]` holds (`0x00RRGGBB` on this
+  target). Hence a second 256-entry table, rebuilt only when a 1 kB `memcmp`
+  says the game's palette actually changed. Confirmed on hardware with reference
+  colour bars in the spike, because a swapped R and B looks entirely plausible
+  in a noise pattern.
+- **`GL_COLOR_INDEX` is a driver software path.** `glDrawPixels` with
+  `GL_MAP_COLOR` measured **106.6 ms/frame** — 4.6× *worse* than doing it on the
+  CPU. It would have eliminated the palette pass entirely, so it was worth
+  testing; it is not worth using.
+
+### Two Xlibs, and why the probe runs where it does
+
+**IRIS GL must be loaded before SDL initialises video.** Not before the window —
+before SDL loads Xlib. Measured with `tools/spike/zoom_sdlorder.c`, three runs of
+one program:
+
+| order | `GLXgetconfig` |
+| --- | --- |
+| IRIS GL alone | returns |
+| SDL video init, then IRIS GL | **hangs** |
+| IRIS GL, then SDL video, then IRIS GL again | both return |
+
+and the same program says why:
+
+```
+libX11.so   -> fbdf6f4
+libX11.so.1 -> fbdf62c   DIFFERENT -- two Xlibs in this process!
+```
+
+SDL `dlopen`s `"libX11.so"` (`SDL_VIDEO_DRIVER_X11_DYNAMIC`) while the binary
+links `libX11.so.1` through DT_NEEDED. The same file under two names, and IRIX's
+`rld` loads it **twice**, with two sets of global state. A `libgl.so` opened
+after that binds its Xlib calls to the second copy, is then handed a `Display`
+belonging to the first, and wedges — no error, no crash, just a process that
+never returns.
+
+So `sgi_glzoom_probe()` hangs off `SDL_InitSubSystem`, not `SDL_CreateWindow`:
+`video.c:69` is the call that pulls in SDL's Xlib. One hook satisfies both
+constraints, since it is also still ahead of the window and therefore of
+`SDL_VIDEO_X11_VISUALID` being read. The probe's X connection is then **never
+closed**, on any path — the run that proved this ordering works left it open,
+and closing a connection a library has just bound itself to is exactly the kind
+of untested difference that caused this in the first place.
+
+Three earlier explanations were proposed and killed by measurement, which is the
+reason this section cites runs rather than reasoning: "GLXlink needs its own
+visual" (true, but a different problem), "the second X connection breaks it"
+(the working spike opens one too), and "SDL's `XInitThreads` enables Xlib
+locking" — `XInitThreads` returns **0** on this machine, so Xlib here has no
+threading at all and SDL's call does nothing.
+
+### Constraints and how it gives up
+
+`rectzoom` is integer pixel replication, so only None/2x/3x/4x qualify;
+Scale2x/Scale3x/hqNx interpolate. If the player picks one of those mid-run,
+`sgi_glzoom_release()` calls `GLXunlink` and stays on the software path **for the
+rest of the session** — SDL drawing into a window IRIS GL is still bound to is a
+combination nobody has tested, and a one-way surrender means the failure modes
+do not depend on the order things were pressed in.
+
+Two knobs, and they mean different things: `make GL_ZOOM=0` removes the code;
+`SGI_NO_GL_ZOOM=1` in the environment disables it at runtime. The second exists
+because the probe changes the visual before any window exists, so a machine
+where `GLXlink` misbehaves would otherwise need a rebuild to recover.
+
+**`libgl.so` is `dlopen`ed, never linked.** `-lgl` makes this project's cross
+linker (GNU ld 2.20.1, the last binutils with IRIX support) **segfault**, even
+linking an empty `main()` — verified against `--no-keep-memory`,
+`--traditional-format`, `-z muldefs`, `--hash-style=sysv` and `--no-add-needed`.
+`readelf -dW opentyrian2000.bin` must therefore show no `libgl.so`. The side
+benefit is the better failure mode: a missing function is a named log line
+instead of an `rld` abort.
+
+**Indexed displays are deliberately out of scope.** A stock Indy keeps rung 2,
+which already writes palette indices straight into the window surface and is
+fast there. There is no Indy here to test a change against, and the IRIS GL
+colour-index route needs a depth-12 visual SDL cannot name.
 
 ## Graphics mode report
 

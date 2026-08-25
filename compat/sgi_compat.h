@@ -100,6 +100,44 @@ extern void sgi_show_window_verbose(struct SDL_Window *window);
 #endif /* SGI_VIDEO_INFO */
 
 /*
+ * Hardware zoom probe, which has to run before SDL initialises video.
+ *
+ * Not merely before the window: before SDL loads Xlib. MEASURED, in
+ * tools/spike/zoom_sdlorder.c, three runs of one program --
+ *
+ *   IRIS GL alone .................. GLXgetconfig returns
+ *   SDL video init, then IRIS GL ... GLXgetconfig HANGS
+ *   IRIS GL, then SDL, then IRIS GL. both return
+ *
+ * and the same program reports why:
+ *
+ *   libX11.so   -> fbdf6f4
+ *   libX11.so.1 -> fbdf62c   DIFFERENT -- two Xlibs in this process!
+ *
+ * SDL dlopens "libX11.so" (SDL_VIDEO_DRIVER_X11_DYNAMIC) while the binary links
+ * "libX11.so.1" through DT_NEEDED. Same file, two names, and IRIX's rld loads it
+ * twice with two sets of global state. libgl.so dlopened *after* that binds its
+ * Xlib calls to the second instance, is then handed a Display belonging to the
+ * first, and wedges. Loading libgl first makes it bind to the linked Xlib, and
+ * the third run shows it stays healthy even once SDL's copy appears.
+ *
+ * So the hook is SDL_InitSubSystem rather than SDL_CreateWindow: video.c:69 is
+ * the call that pulls in SDL's Xlib, and the probe has to be ahead of it. It
+ * also still has to be ahead of SDL_CreateWindow so that
+ * SDL_VIDEO_X11_VISUALID is set in time -- one hook satisfies both.
+ *
+ * The wrapper forwards every other subsystem untouched and lives in
+ * compat/sgi_glzoom.c. Build with GL_ZOOM=0 to drop the lot.
+ */
+#ifdef SGI_GL_ZOOM
+
+extern int sgi_init_subsystem_probed(unsigned int flags);
+
+#define SDL_InitSubSystem(flags) sgi_init_subsystem_probed(flags)
+
+#endif /* SGI_GL_ZOOM */
+
+/*
  * Port version banner at startup.
  *
  * opentyr.c prints its welcome banner and then calls SDL_Init(0) exactly once,

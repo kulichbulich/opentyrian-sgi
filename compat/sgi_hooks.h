@@ -71,4 +71,47 @@ int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
                      void **pixels, int *pitch);
 void sgi_unlock_texture(SDL_Texture *texture);
 
+/*
+ * Hardware pixel replication via IRIS GL, the rung above the direct-surface
+ * path. compat/sgi_glzoom.c has the measurements and the reasoning; what
+ * matters to callers is the shape:
+ *
+ *   sgi_glzoom_probe()    before SDL_CreateWindow -- may set
+ *                         SDL_VIDEO_X11_VISUALID, because IRIS GL refuses to
+ *                         bind to a window on any other visual (measured).
+ *   sgi_glzoom_bind()     after the window exists; GLXlink or give up.
+ *   sgi_glzoom_active()   per frame, same shape as sgi_direct_surface_active():
+ *                         SCALE_CENTER, window == scaler size, and a scaler
+ *                         that really is integer replication.
+ *   sgi_glzoom_convert()  palette pass at 320x200 -- the only CPU work left.
+ *   sgi_glzoom_present()  rectzoom + lrectwrite + finish.
+ *   sgi_glzoom_release()  one-way surrender when the scaler stops qualifying.
+ *
+ * Truecolor displays only, by decision: an indexed desktop keeps the existing
+ * palette-direct path, which already works and is fast there, and there is no
+ * Indy on hand to test a change against.
+ *
+ * Compiled away entirely without SGI_GL_ZOOM, hence the stubs below rather than
+ * #ifdefs at every call site.
+ */
+#ifdef SGI_GL_ZOOM
+
+void sgi_glzoom_probe(void);
+SDL_bool sgi_glzoom_bind(SDL_Window *window);
+SDL_bool sgi_glzoom_active(void);
+void sgi_glzoom_convert(SDL_Surface *src_surface);
+void sgi_glzoom_present(void);
+void sgi_glzoom_release(void);
+
+#else
+
+#define sgi_glzoom_probe()        ((void)0)
+#define sgi_glzoom_bind(w)        (SDL_FALSE)
+#define sgi_glzoom_active()       (SDL_FALSE)
+#define sgi_glzoom_convert(s)     ((void)0)
+#define sgi_glzoom_present()      ((void)0)
+#define sgi_glzoom_release()      ((void)0)
+
+#endif /* SGI_GL_ZOOM */
+
 #endif /* SGI_HOOKS_H */

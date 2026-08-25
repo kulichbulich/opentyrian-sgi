@@ -83,6 +83,16 @@ void sgi_show_window_verbose(SDL_Window *window)
 {
 	const int display = SDL_GetWindowDisplayIndex(window);
 
+	/* Bind the hardware zoom path before anything is reported, so the verdict
+	   below names the rung actually in use. This is the right moment for it:
+	   init_video() calls SDL_ShowWindow exactly once, at the very end, when the
+	   window, renderer, texture and scaler all exist.
+
+	   The result is deliberately discarded -- failure is not an error, it is
+	   the next rung down -- and cast to void so that the GL_ZOOM=0 build, where
+	   this is a macro expanding to a constant, does not warn. */
+	(void)sgi_glzoom_bind(window);
+
 	SDL_DisplayMode mode;
 	if (display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0)
 	{
@@ -127,7 +137,9 @@ void sgi_show_window_verbose(SDL_Window *window)
 		   Worth distinguishing the two on the line, because which one you get
 		   is decided by the X server and is the single biggest thing to check
 		   when the frame rate is not what was expected. */
-		if (sgi_palette_direct_active())
+		if (sgi_glzoom_active())
+			verdict = "gl-zoom, hardware replication, texture unused";
+		else if (sgi_palette_direct_active())
 			verdict = "direct 8-bit, texture unused, no RenderCopy";
 		else if (sgi_direct_surface_active())
 			verdict = "direct 32-bit, texture unused, no RenderCopy";
@@ -376,6 +388,11 @@ static void sync_surface_palette(SDL_Surface *target)
 int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
                     const SDL_Rect *srcrect, const SDL_Rect *dstrect)
 {
+	/* In gl-zoom mode nothing was written into a texture or a surface at all --
+	   the staging buffer goes to the hardware in sgi_render_present(). */
+	if (sgi_glzoom_active())
+		return 0;
+
 	SDL_Surface *const target = direct_surface_target();
 
 	if (target != NULL)
@@ -439,7 +456,23 @@ int sgi_render_clear(SDL_Renderer *renderer)
  */
 void sgi_render_present(SDL_Renderer *renderer)
 {
-	SDL_RenderPresent(renderer);
+	/* gl-zoom does its own present: the picture never entered SDL's texture or
+	   window surface, so SDL_RenderPresent would push a stale (or blank) frame.
+	   The frame counter below still runs, which is the point of keeping both
+	   branches inside this one wrapper. */
+	if (sgi_glzoom_active())
+	{
+		sgi_glzoom_present();
+	}
+	else
+	{
+		/* No-op unless gl-zoom was bound and has just stopped qualifying --
+		   the player picked Scale2x, say. Doing it here rather than inside the
+		   predicate keeps that from being a function with side effects, and
+		   this is the one place per frame that sees the transition. */
+		sgi_glzoom_release();
+		SDL_RenderPresent(renderer);
+	}
 
 	static Uint32 first_ticks = 0;
 	static Uint32 interval_ticks = 0;

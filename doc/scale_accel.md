@@ -9,7 +9,37 @@ IRIS GL's `rectzoom` + `lrectwrite` with `pixmode(PM_SIZE, 8)`, which takes a
 packed 8-bit colour-index image and replicates it 2x/4x without the CPU ever
 materialising the magnified pixels in main memory.
 
-This file is a research note, not a design doc. Nothing here is implemented.
+> **STATUS, added after this note led somewhere.** §4's conclusion was right and
+> `rectzoom` is now implemented — `compat/sgi_glzoom.c`, measured on an O2 at
+> 22.9 → 9.1 ms/frame (2x) and 106.0 → 20.4 ms/frame (4x). See CLAUDE.md
+> "Hardware zoom" for the shipped design.
+>
+> **But read the rest of this file as an Indy document, because that is what it
+> is.** §1–3 and §5 rest on the Newport ASICs — REX3, VC2, XMAP9, `TOPSCAN`,
+> `FASTCLEAR`, the 32 hardware palettes — and an O2 has none of them; it has CRM
+> graphics and a unified memory architecture where the framebuffer *is* main
+> memory. §4's traffic table ends "the magnified pixel count still crosses GIO
+> into REX3", which on an O2 is not a thing that happens.
+>
+> Three of §7's open questions are now answered, all on an O2 and all by
+> `tools/spike/`:
+>
+> - **Q2 (does `GLXlink` work against a foreign window):** yes — but *only* on
+>   `GLXgetconfig`'s own visual. It refused the screen's default visual of the
+>   same depth and class. That single result decided the shape of the
+>   integration.
+> - **Q3 (measured rate):** 4.66 ms of hardware time at 2x, 16.0 ms at 4x.
+> - The colour-index route of §4's sketch is **not** what shipped: it needs a
+>   depth-12 visual SDL cannot name, so the port converts the palette on the CPU
+>   at 320×200 (~4.4 ms, flat across zoom levels) and lets the hardware do only
+>   the replication.
+>
+> Where this note is still worth reading: §1 (REX3 genuinely cannot scale), §4's
+> API details and gotchas — `dither(DT_OFF)` is as mandatory as it says — and §6,
+> which lists what was rejected and why.
+
+This file is a research note, not a design doc, and predates the hardware it now
+partly describes.
 
 ---
 

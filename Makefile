@@ -111,6 +111,13 @@ SKIP_REDUNDANT_CLEAR ?= 1
 # 0 disables it entirely. Implemented in compat/sgi_sdl_hooks.c.
 FPS_COUNTER ?= 2000
 
+# Hardware pixel replication via IRIS GL rectzoom(), on truecolor displays.
+# Measured on an O2: 2x 22.9 -> 9.1 ms/frame, 4x 106.0 -> 20.4 ms/frame. Chosen
+# at RUNTIME -- one binary covers machines with and without it, and an indexed
+# desktop keeps the existing palette-direct path either way. 0 compiles the
+# whole thing out. See compat/sgi_glzoom.c.
+GL_ZOOM ?= 1
+
 # Frame rate ceiling, in fps. The game's own Game Speed setting otherwise tops
 # out at Pentium Hyper's 48.6 fps; this pins the fast modes to MAX_FPS instead
 # and slows any mode that would exceed it. Because Tyrian drives gameplay off
@@ -156,6 +163,14 @@ COMPAT_SRCS = $(PROJECT_ROOT)/compat/sgi_sdl_hooks.c
 # export. Unconditional: there is no knob, because a build without it is a build
 # that dies on the deployment machine. See compat/sgi_libc.c.
 COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_libc.c
+
+# Hardware zoom through IRIS GL. Its own TU because it is the only place that
+# touches libgl.so, and it does that with dlopen -- NOT -lgl, which makes this
+# project's cross linker (GNU ld 2.20.1, the last binutils with IRIX support)
+# segfault even on an empty main(). So there is deliberately no link change here.
+ifeq ($(GL_ZOOM),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_glzoom.c
+endif
 
 # Frame rate ceiling. Same redirect shape as FAST_NN_SCALER below and for the
 # same reason: setDelaySpeed() is defined in the game's own sources, so the
@@ -240,6 +255,10 @@ endif
 
 ifneq ($(MAX_FPS),0)
 CPPFLAGS  += -DSGI_MAX_FPS=$(MAX_FPS)
+endif
+
+ifeq ($(GL_ZOOM),1)
+CPPFLAGS  += -DSGI_GL_ZOOM
 endif
 
 # Declares the replacement scaler for the scalers[] table's bare `nn_32` tokens,

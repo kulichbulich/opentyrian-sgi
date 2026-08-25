@@ -59,6 +59,21 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 	int dst_width, dst_height, dst_pitch;
 	void *tmp_ptr;
 
+	/* Hardware zoom: the replication is the graphics engine's job, so all that
+	   is left here is the palette, and only at 320x200 -- flat ~4.4 ms whether
+	   the scaler is 2x or 4x, where this routine's own cost scales with the
+	   output. Nothing is locked and no texture is touched; the staging buffer
+	   reaches the framebuffer from sgi_render_present().
+
+	   Checked per frame rather than latched, because the predicate also covers
+	   the scaling mode and the scaler choice, and the player can change both
+	   from the menu mid-run. */
+	if (sgi_glzoom_active())
+	{
+		sgi_glzoom_convert(src_surface);
+		return;
+	}
+
 	SDL_QueryTexture(dst_texture, NULL, NULL, &dst_width, &dst_height);
 
 	const int height = vga_height,
