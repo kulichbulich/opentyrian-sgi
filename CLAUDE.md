@@ -96,6 +96,11 @@ submodule is missing, rather than dying somewhere inside `tar`.
   the draw rate; see "Measuring frame rate" below.
 - `make VERSION_BANNER=0` — drop the two `sgi:` startup lines reporting the port
   version, build type and SDL revision; see "Versioning and releases" below.
+- `make TRIM_SCALERS=0` — restore upstream's nine-entry Scaler menu. Default
+  (`=1`) offers 1x/2x/3x/4x and nothing else, because the other five interpolate
+  colours: meaningless on an indexed Indy, and on a truecolor machine picking one
+  silently costs the 4.1× that hardware zoom is worth at 4x. See "The scaler
+  list" below.
 - **8-bit palette output has no build switch** — it turns itself on at runtime
   when the X display is indexed, which is the default on real Indy hardware, and
   stays off on a 24-bit desktop. One binary covers both; see "8-bit palette
@@ -176,6 +181,9 @@ compat/sgi_sdl_hooks.c     # the wrappers those macros point at (graphics-mode r
                             # native texture format, redundant-clear skip, FPS counter,
                             # audio rate cap) -- a real TU, built by its own Makefile
                             # rule *without* the -include above
+compat/sgi_scalers.c       # the scalers[] table: 1x/2x/3x/4x instead of
+                            # upstream's nine, five of which interpolate colours.
+                            # Installed by renaming video_scale.c's table with -D
 compat/sgi_video_scale.c   # MIPS-tuned replacement for video_scale.c's nn_32()
                             # (see FAST_NN_SCALER); another real TU, same rule
 compat/sgi_libc.c          # libm functions an older IRIX 6.5 does not export
@@ -524,16 +532,21 @@ nonexistent `$HOME/.config` nothing could ever be saved. Build with
 `mips-sgi-irix6n32-objdump -d build/obj/config.o` — `get_user_directory` should
 contain no `getenv` call at all (gcc folds it to a store of `'.'`).
 
-`config/` holds four ready-made `opentyrian.cfg` variants for measuring the
+`config/` holds three ready-made `opentyrian.cfg` variants for measuring the
 software-render cost (copy one next to the binary, as `opentyrian.cfg`, or point
 `make deploy DEPLOY_CFG=` at it):
 
 | file | scaler | window | 32bpp, `iris` | 32bpp, `iris_jit` | **8bpp, `iris_jit`** |
 | --- | --- | --- | --- | --- | --- |
-| `opentyrian-A-none-center.cfg` | None | 320×200 | **32.4** | not measured | 33.5 (capped) |
+| `opentyrian-A-1x-center.cfg` | 1x | 320×200 | **32.4** | not measured | 33.5 (capped) |
 | `opentyrian-B-2x-center.cfg` | 2x | 640×400 | 20.5 (was 18) | 31 | **38–44.8** |
 | `opentyrian-D-4x-center.cfg` | 4x | 1280×800 | not measured | 10 (was 9) | **~31** |
-| `opentyrian-C-scale2x-integer.cfg` | Scale2x | grows | worse than B | worse than B | unusable (interpolates) |
+
+There used to be a fourth, `opentyrian-C-scale2x-integer.cfg`, measuring the
+Scale2x filter at `Integer` scaling — always worse than B and unusable on an
+indexed display. It went when `TRIM_SCALERS` removed the interpolating scalers
+from the build; a config naming one now silently means the plain zoom of the
+same size (see "The scaler list" below).
 
 The last column is the same binary on an 8-bit guest, where the palette path
 switches itself on, and it is the one that matters for real hardware. **Mind the caps**: the 1x figure sat within 1 fps of
@@ -541,9 +554,7 @@ the 34.8 fps Normal-speed throttle for thirty consecutive intervals, so it is a
 lower bound, not a measurement — see "Fix `gameSpeed` before comparing anything"
 below. The 2x and 4x figures are genuinely renderer-limited. It is worth **3.1× at 4x** (10 → 31 fps), which makes
 a native 1280×800 picture viable for the first time — with no host-side scaling,
-which does not exist on a real Indy anyway. The "was" figures are before
-`FAST_NN_SCALER`; `Scale2x`/`Scale3x`/`hqNx` interpolate colours and cannot work
-in an indexed space at all.
+which does not exist on a real Indy anyway.
 
 The "was" figures are before `FAST_NN_SCALER`. Read fps from the **interval**
 readings once the demo is running, not from `avg` — `avg` includes the title
@@ -1160,8 +1171,55 @@ only the four rectangles around the picture — which is also why it cannot be a
 `SDL_RenderClear`.
 
 **Constraint:** `Scale2x`/`Scale3x`/`hqNx` interpolate colours, which is
-meaningless in an indexed space — use None/2x/3x/4x. (Scale2x/3x only compare and
-copy whole pixels so they could be ported later; hqNx cannot be.)
+meaningless in an indexed space. With `TRIM_SCALERS=1` (the default) they are
+not offered; see "The scaler list" below.
+
+## The scaler list
+
+Setup → Graphics → Scaler offers **1x, 2x, 3x, 4x**. Upstream's table
+(`video_scale.c`) has nine entries; the other five — Scale2x, Scale3x, hq2x,
+hq3x, hq4x — interpolate colours, and on this target that is not a matter of
+taste:
+
+- On a stock Indy the window surface is INDEX8 and the game writes palette
+  *indices* into it. Interpolating two indices yields a third whose colour has
+  nothing to do with either, so they cannot work at all there.
+- On a truecolor machine picking one disqualifies `rectzoom`, silently giving up
+  the 4.1× hardware zoom is worth at 4x. That is a large loss behind an
+  innocuous-looking menu item.
+- hqNx is also the most expensive scaler in the table, on a machine whose
+  display path is already the bottleneck.
+
+**How the table is replaced without touching `opentyrian2000-master/src`:**
+`video_scale.c` is compiled with `-Dscalers=sgi_stock_scalers` (likewise
+`scalers_count`, and `set_scaler_by_name` as a function-like macro), so its
+definitions and the `extern`s it sees in `video_scale.h` are renamed, while
+every other translation unit — the menu in `opentyr.c`, `config.c`, `video.c` —
+still says `scalers` and links to the four-entry table in
+`compat/sgi_scalers.c`. Same mechanism as the `nn_32` redirect. Verify:
+
+```sh
+mips-sgi-irix6n32-nm build/obj/video_scale.o | grep scalers   # D sgi_stock_scalers
+mips-sgi-irix6n32-nm build/obj/opentyr.o     | grep scalers   # U scalers
+```
+
+Two details that are easy to get wrong:
+
+- **The scaler functions are read out of the stock table at run time**
+  (`sgi_stock_scalers[0].scaler32`), not named directly. `nn_32` is a global only
+  when `FAST_NN_SCALER=1`; at `=0` it is `static` inside `video_scale.c` and
+  unreachable. One indirect call per frame keeps the two knobs independent.
+- **Removed names are aliased, not rejected.** `set_scaler_by_name` maps
+  Scale2x/hq2x → 2x, Scale3x/hq3x → 3x, hq4x → 4x, None → 1x. Without that, an
+  older `opentyrian.cfg` — or upstream's own default, which `config.c:215` sets
+  to `"Scale2x"` before reading the file — would match nothing, leave `scaler` at
+  0 and silently drop the player to 1x.
+- **`TRIM_SCALERS` needs its own `-D` in `CPPFLAGS`** even though nothing reads
+  it: the `-D` that does the work is per-object, and `.build-flags` records only
+  the global flags. Stale-build trap #1, designed out in advance this time.
+
+Upstream's 1x is called "None", which reads oddly in a list of 2x/3x/4x, so this
+table calls it "1x". The alias above covers configs written before the rename.
 
 ## Fullscreen
 

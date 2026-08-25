@@ -65,16 +65,24 @@ exists -- 2.1 has no fifth episode.
 Performance
 -----------
 
-config/ holds four ready-made configurations, differing in scaler and window
+config/ holds three ready-made configurations, differing in scaler and window
 size. Copy one over opentyrian.cfg:
 
-  opentyrian-A-none-center.cfg      320x200, no scaling      fastest
+  opentyrian-A-1x-center.cfg        320x200, no scaling      fastest
   opentyrian-B-2x-center.cfg        640x400, pixel doubling  default
   opentyrian-D-4x-center.cfg        1280x800, 4x             heaviest
-  opentyrian-C-scale2x-integer.cfg  Scale2x filter           do not use on 8-bit
 
-The Scale2x, Scale3x and hqNx scalers interpolate colours, which is meaningless
-on an indexed display. Use None, 2x, 3x or 4x.
+Setup -> Graphics -> Scaler offers those four factors and nothing else; 2x is
+the default. Upstream also ships Scale2x, Scale3x and hqNx, which interpolate
+colours. They are left out because that is meaningless on an indexed display,
+and because on a truecolor one it turns off the hardware zoom -- worth 4x at
+1280x800.
+
+Display switches between a window and fullscreen. In fullscreen the picture
+keeps whatever size the scaler gives it and is centred on black, so 4x fills far
+more of the screen than 1x does. Fullscreen is also the only way to get a true
+1280-wide picture on a 1280-wide desktop: 4Dwm reserves screen edge for the
+window frame, so a 4x window loses a 16-pixel strip.
 
 The game paces itself, and the cap is a *setting*, not a property of the machine:
 "Game Speed" in the options menu selects between roughly 14 and 49 fps. It is

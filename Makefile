@@ -118,6 +118,12 @@ FPS_COUNTER ?= 2000
 # whole thing out. See compat/sgi_glzoom.c.
 GL_ZOOM ?= 1
 
+# Offer only the four integer zoom factors in Setup -> Graphics -> Scaler,
+# instead of upstream's nine entries. Scale2x/Scale3x/hqNx interpolate colours,
+# which is meaningless on an indexed Indy and disqualifies the hardware zoom
+# path on a truecolor one. 0 restores the full list. See compat/sgi_scalers.c.
+TRIM_SCALERS ?= 1
+
 # Frame rate ceiling, in fps. The game's own Game Speed setting otherwise tops
 # out at Pentium Hyper's 48.6 fps; this pins the fast modes to MAX_FPS instead
 # and slows any mode that would exceed it. Because Tyrian drives gameplay off
@@ -208,6 +214,26 @@ $(OBJDIR)/video_scale.o: CPPFLAGS += -D'nn_32(a,b)=sgi_stock_nn_32(a,b)'
 $(OBJDIR)/video_scale.o: CFLAGS   += -Wno-unused-function
 endif
 
+# Replace video_scale.c's scalers[] table with the four integer zoom factors.
+#
+# Object-like macros this time, not function-like: `scalers` and `scalers_count`
+# are data, so there is no parameter list to distinguish a definition from a
+# use, and every mention of them inside video_scale.c (including the extern
+# declarations it picks up from video_scale.h) is meant to be renamed.
+# set_scaler_by_name is function-like for the usual reason -- it has to be
+# rewritten in both the header's declaration and the file's definition, which
+# both carry a parameter list.
+#
+# Only video_scale.o gets these, so every other translation unit -- the menu in
+# opentyr.c, config.c, video.c -- still resolves `scalers` to the table in
+# compat/sgi_scalers.c.
+ifeq ($(TRIM_SCALERS),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_scalers.c
+$(OBJDIR)/video_scale.o: CPPFLAGS += -Dscalers=sgi_stock_scalers \
+                                     -Dscalers_count=sgi_stock_scalers_count \
+                                     -D'set_scaler_by_name(n)=sgi_stock_set_scaler_by_name(n)'
+endif
+
 COMPAT_OBJS = $(patsubst $(PROJECT_ROOT)/compat/%.c,$(OBJDIR)/compat_%.o,$(COMPAT_SRCS))
 
 # --- Flags -------------------------------------------------------------------
@@ -272,6 +298,15 @@ ifeq ($(VERSION_BANNER),1)
 CPPFLAGS  += -DSGI_VERSION_BANNER
 endif
 
+# Nothing reads this; it is here so that toggling TRIM_SCALERS shows up in
+# .build-flags. The -D that does the work is per-object (video_scale.o only), and
+# per-object flags are not in the stamp -- so without this line `make
+# TRIM_SCALERS=0` would relink a stale video_scale.o against the trimmed table
+# and produce two definitions' worth of confusion. See stale-build trap #1.
+ifeq ($(TRIM_SCALERS),1)
+CPPFLAGS  += -DSGI_TRIM_SCALERS
+endif
+
 # Same flags, minus the force-included compat header (see COMPAT_SRCS), plus
 # -I$(OBJDIR) so sgi_version.c finds the generated sgi_version.h.
 COMPAT_CPPFLAGS = $(filter-out $(COMPAT_INC),$(CPPFLAGS)) -I$(GAME_SRC) -I$(OBJDIR)
@@ -317,10 +352,11 @@ DEPLOY_DATA_DIR ?= $(DATA_DIR)/tyrian2000
 # Which config/*.cfg lands as the active opentyrian.cfg (config is read from the
 # directory the game is started from -- see CONFIG_IN_CWD above).
 #
-# Default is A (no scaler, 320x200). Measured on the emulated Indy: A holds 32.4
-# fps against the game's own 34.8 fps target, while B's 2x scaler drops to ~18.
-# To get a 640x400 picture, do the magnifying in the emulator instead -- it is
-# free for the guest and pixel-exact. In the machine's iris.toml:
+# Default is B (2x, 640x400), which is what an O2 with hardware zoom should be
+# given: measured there at 31.6 fps against 24.9 without it. On the *emulator*,
+# where there is no hardware zoom, A is faster (32.4 fps against B's ~18) -- so
+# to get a 640x400 picture in iris, do the magnifying in the emulator instead;
+# it is free for the guest and pixel-exact. In the machine's iris.toml:
 #     scale = 2
 #     [graphics]
 #     resolution = "1024x768"
