@@ -170,6 +170,9 @@ tools/iris-sample.sh       # samples the guest's instruction traceback from a ru
 tools/iris-report.py       # turns those dumps into a symbol-attributed PC histogram
 tools/mkiso-irix.sh        # any release zip -> ISO9660+Rock Ridge CD image for IRIX
                             # (standalone; not called by `make release`)
+tools/check-target-symbols.sh # binary's undefined symbols vs. the REAL machine's
+                            # libraries -- the only way to catch `rld:
+                            # unresolvable symbol` before it happens
 opentyrian2000-master/src/ # game source (self-contained copy; standard SDL2 code path)
 data/tyrian2000/           # host-side copy of the freeware Tyrian 2000 data files
                             # (79 files; NOT the Tyrian 2.1 set -- see below)
@@ -1214,11 +1217,53 @@ rex-jit,chd` after pulling upstream changes, or these are lost:
 
 Still open:
 
+- **Symbols the sysroot has and the target does not** — see the section below.
+  Two were found and fixed on a real O2; the rest cannot be enumerated from here.
 - Endianness bugs in any data-reading code path that bypasses SDL's byte-swap helpers.
 - X11 is `dlopen`'d at runtime, not link-time bound — a missing/renamed `.so` on the
   target fails at first use, not at link time.
 - `compat/sgi_compat.h`'s prototypes are hand-written; an ABI mismatch would show up
   as a segfault inside `snprintf`/`vsnprintf`/`round`/`roundf`.
+
+## Symbols the target does not have (`rld: unresolvable symbol`)
+
+**The one bug class the emulator cannot find, and the build cannot warn about.**
+A real O2 died with:
+
+```
+1114:./opentyrian2000.bin: rld: Fatal Error: attempted access to unresolvable
+symbol in ./opentyrian2000.bin: strlcpy
+```
+
+after printing both startup banners. `strlcpy`/`strlcat` are late IRIX 6.5
+additions; this sysroot is newer than that machine. SDL's `AC_CHECK_FUNCS`
+link-probed them successfully, IRIX's linker does not require undefined symbols
+in a dynamic executable to resolve, `rld` binds lazily — so it built clean,
+linked clean, ran clean under `iris`, and aborted at the first call on hardware.
+
+Fixed in `build-sdl2.sh` with `ac_cv_func_strlcpy=no ac_cv_func_strlcat=no`;
+SDL's own fallbacks are complete. Full story in PORTING.md Bug #11.
+
+**Do not try to reason about the rest from this machine.** The obvious test —
+"is it declared in the sysroot's headers?" — does *not* discriminate: the
+headers are as new as the libc next to them, and declare `strlcpy` perfectly
+well. Only the target's libraries answer it:
+
+```sh
+tools/check-target-symbols.sh /path/to/libs-copied-off-the-machine
+```
+
+It reads DT_NEEDED plus every **strong** undefined symbol (weak ones —
+`__register_frame_info`, `_ITM_*` — are skipped, which is what `rld` does too)
+and lists what the given libraries do not provide. It refuses to run against the
+sysroot, because that view is exactly what is wrong when this bites. `-h` prints
+the `cp` line to run on the IRIX box. One run per target machine.
+
+Remaining candidates if it happens again, with the fix for each already worked
+out: `roundf` (game code — needs a `compat/` shim), `trunc`/`truncf`
+(`SDL_stdlib.o`) and `strtoll`/`strtoull` (`SDL_string.o`, both
+`ac_cv_func_…=no`). They are deliberately not disabled pre-emptively — there is
+no evidence they are missing, and guessing is what caused this.
 
 Closed:
 

@@ -86,8 +86,27 @@ echo "==> Configuring SDL2 for ${HOST_TRIPLET} (in-tree)"
 #     forcing these results to "no" makes SDL use its own bundled
 #     implementations instead -- correct and standard for this situation, no
 #     source patch needed.
+#
+#   ac_cv_func_{strlcpy,strlcat}=no
+#     Same mechanism, DIFFERENT reason, and the more dangerous one: these two
+#     compile and link perfectly well. They are in this sysroot's libc, so
+#     configure is not wrong about the machine it was given -- it is wrong about
+#     the machine the binary will run on. strlcpy/strlcat are late IRIX 6.5
+#     additions, and the sysroot here is newer than at least one real target: a
+#     binary built with HAVE_STRLCPY runs fine under the emulator and dies on an
+#     older O2 with
+#         rld: Fatal Error: attempted access to unresolvable symbol
+#              in ./opentyrian2000.bin: strlcpy
+#     IRIX's rld resolves lazily and its linker does not error on undefined
+#     symbols in a dynamic executable, so nothing at build time can catch this.
+#     The rule that follows: pin anything that is not in the oldest IRIX 6.5 we
+#     intend to support, whatever the sysroot happens to offer. SDL's own
+#     fallbacks (SDL_string.c:616, :682) are complete and byte-for-byte
+#     equivalent. See tools/check-target-symbols.sh for finding the rest.
 env \
   ac_cv_c_bigendian=yes \
+  ac_cv_func_strlcpy=no \
+  ac_cv_func_strlcat=no \
   ac_cv_func_copysignf=no \
   ac_cv_func_scalbn=no \
   ac_cv_func_scalbnf=no \

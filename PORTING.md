@@ -361,6 +361,79 @@ Workaround without rebuilding, useful for confirming the diagnosis:
 
 ---
 
+### Bug #11 (runtime, real hardware only): a libc function the target does not have
+
+The first bug in this port that the emulator could not have found. On a real O2
+the binary printed both banners and then:
+
+```
+sgi: opentyrian-sgi 0.1-2-g57214a3-dirty (release), commit 2026-08-25
+sgi: SDL2 2.0.14, submodule 1f1ae65
+1114:./opentyrian2000.bin: rld: Fatal Error: attempted access to unresolvable
+symbol in ./opentyrian2000.bin: strlcpy
+```
+
+`strlcpy` is an OpenBSD function SGI added to IRIX libc late in the 6.5 series.
+The cross toolchain's sysroot is from a **newer** 6.5 than that machine runs, so:
+
+- `AC_CHECK_FUNCS(strlcpy)` link-probed it and set `HAVE_STRLCPY 1`;
+- `SDL_string.c:616` compiled `return strlcpy(dst, src, maxlen);` instead of its
+  own fallback;
+- the link succeeded, because IRIX's linker does not require every undefined
+  symbol in a dynamic executable to be resolvable;
+- the binary ran perfectly under `iris`, whose IRIX image is new enough;
+- and `rld`, which binds lazily, aborted at the first actual call on the O2.
+
+**Every stage was individually behaving correctly.** That is what makes this
+class worth a section of its own: there is no warning to enable, and the build
+host's opinion — the thing every other check in this project rests on — is
+precisely what is wrong.
+
+**Fix**, using the mechanism `build-sdl2.sh` already had for a different reason:
+
+```sh
+ac_cv_func_strlcpy=no \
+ac_cv_func_strlcat=no \
+```
+
+`strlcat` was undefined too and would have been the next crash. SDL's fallbacks
+(`SDL_string.c:616`, `:682`) are complete and semantically identical. No source
+patch, in SDL or the game.
+
+Verify with `nm -u opentyrian2000.bin | grep strl` — nothing.
+
+**The general problem is not fixed by fixing these two.** Any other symbol that
+exists in the sysroot but not on the target behaves identically, and the
+candidates cannot be identified from the build host: the sysroot's headers
+declare all of them, so "declared or not" does not discriminate — the headers
+are as new as the libc beside them. What discriminates is the target's own
+libraries, which is what `tools/check-target-symbols.sh` compares against:
+
+```sh
+tools/check-target-symbols.sh /path/to/libs-copied-off-the-O2
+```
+
+It reads the binary's DT_NEEDED list and its strong-undefined symbols (skipping
+weak ones, as `rld` does) and reports everything the given libraries do not
+provide. Run once per target machine; the answer only changes when IRIX is
+patched.
+
+Known remaining candidates of the same class, should another crash appear —
+each has a one-line fix already understood:
+
+| symbol | comes from | fix if missing |
+| --- | --- | --- |
+| `roundf` | game code (6 files) | a `compat/` shim + macro, as with `snprintf` |
+| `trunc`, `truncf` | `SDL_stdlib.o` | `ac_cv_func_trunc=no`, `ac_cv_func_truncf=no` |
+| `strtoll`, `strtoull` | `SDL_string.o` | `ac_cv_func_strtoll=no`, `ac_cv_func_strtoull=no` |
+
+They were deliberately **not** pre-emptively disabled: there is no evidence they
+are missing, SDL's `strtoll` fallback is a hand-rolled parser rather than an
+equivalent, and guessing is what produced this bug in the first place. Measure
+with the checker instead.
+
+---
+
 ## 1. Prerequisites
 
 - The cross toolchain at
