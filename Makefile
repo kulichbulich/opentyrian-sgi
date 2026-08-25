@@ -42,8 +42,34 @@ DATA_DIR   = $(PROJECT_ROOT)/data
 # (see PORTING.md for the caveats: esp-idf #ifdefs and SDL3_net must be excluded.)
 GAME_SRC  ?= $(PROJECT_ROOT)/opentyrian2000-master/src
 
+# --- Build type: release (default) or debug ----------------------------------
+# `make debug` re-enters make with BUILD_TYPE=debug -- a target cannot change
+# these variables, they are read long before any rule runs.
+#
+# The two builds get separate object directories and separate binary names, so
+# switching back and forth costs no rebuild and a debug binary cannot be
+# deployed by accident. Each OBJDIR carries its own .build-flags stamp, so the
+# flag difference is handled by the mechanism that already exists.
+#
+# Debug drops -DNDEBUG, which does two visible things beyond enabling asserts in
+# 19 of the game's source files: opentyr.c:844 wraps intro_logos() in
+# `#ifdef NDEBUG`, so a debug build skips the intro and goes straight to the
+# menu. That is upstream's deliberate choice, not a side effect of this split.
+BUILD_TYPE ?= release
+
+ifeq ($(BUILD_TYPE),debug)
+TARGET     = opentyrian2000-debug.bin
+OBJDIR     = $(BUILD_ROOT)/obj-debug
+OPT_FLAGS  = -O0 -g3
+else ifeq ($(BUILD_TYPE),release)
 TARGET     = opentyrian2000.bin
 OBJDIR     = $(BUILD_ROOT)/obj
+OPT_FLAGS  = -O2 -g
+else
+$(error BUILD_TYPE must be 'release' or 'debug', not '$(BUILD_TYPE)')
+endif
+
+LISTING    = $(TARGET:.bin=.lst)
 
 # Where the game will look for its data files on the IRIX side, and where
 # `make deploy` tells you to copy them to. (Host-side copy of the same data files
@@ -85,6 +111,29 @@ SKIP_REDUNDANT_CLEAR ?= 1
 # 0 disables it entirely. Implemented in compat/sgi_sdl_hooks.c.
 FPS_COUNTER ?= 2000
 
+# Print the port version, build type and SDL revision at startup, right after
+# the game's own welcome banner. Implemented in compat/sgi_version.c, which
+# wraps the single SDL_Init() call in opentyr.c. 0 leaves both out.
+VERSION_BANNER ?= 1
+
+# --- Version, derived from git -----------------------------------------------
+# All three fall back to "unknown" rather than failing, so an exported tarball
+# with no .git still builds.
+#
+# --tags is REQUIRED, not decoration: without it `git describe` considers only
+# *annotated* tags, and this project's tags are lightweight. Dropping it makes
+# git report "no tag exactly matches <sha>" for a tag that plainly exists --
+# which is exactly the sort of misleading failure this Makefile keeps trying to
+# design out. The same applies to the check in the `release` target below.
+#
+# COMMIT_DATE is the commit's date (%cs), NOT the build date. A build timestamp
+# would make every build differ, and this project's binaries are byte-identical
+# across rebuilds of the same commit -- a property worth keeping, and one that
+# has already been used to prove a large restructuring changed no code.
+PORT_VERSION := $(shell git -C $(PROJECT_ROOT) describe --tags --always --dirty 2>/dev/null || echo unknown)
+SDL_REVISION := $(shell git -C $(PROJECT_ROOT)/external/sdl2-irix describe --tags --always --dirty 2>/dev/null || echo unknown)
+COMMIT_DATE  := $(shell git -C $(PROJECT_ROOT) log -1 --format=%cs 2>/dev/null || echo unknown)
+
 # --- Sources / objects -------------------------------------------------------
 SRCS  = $(wildcard $(GAME_SRC)/*.c)
 OBJS  = $(patsubst $(GAME_SRC)/%.c,$(OBJDIR)/%.o,$(SRCS))
@@ -94,6 +143,13 @@ OBJS  = $(patsubst $(GAME_SRC)/%.c,$(OBJDIR)/%.o,$(SRCS))
 # SDL entry points they wrap) but with -I$(GAME_SRC) so they can read the game's
 # own externs.
 COMPAT_SRCS = $(PROJECT_ROOT)/compat/sgi_sdl_hooks.c
+
+# The version banner is its own translation unit rather than another function in
+# sgi_sdl_hooks.c, so that a new commit -- which changes PORT_VERSION -- recompiles
+# one small file instead of the 450-line hooks TU.
+ifeq ($(VERSION_BANNER),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_version.c
+endif
 
 # Replace video_scale.c's nn_32() with the MIPS-tuned one in
 # compat/sgi_video_scale.c (paired 64-bit stores, palette lookup hoisted out of
@@ -126,10 +182,15 @@ COMPAT_INC = -include $(PROJECT_ROOT)/compat/sgi_compat.h
 
 CPPFLAGS   = -DTARGET_UNIX \
              -DTYRIAN_DIR='"$(TYRIAN_DIR)"' \
-             -DNDEBUG \
              -I$(SYSROOT)/include \
              $(SDL_CFLAGS) \
              $(COMPAT_INC)
+
+# Release only. Besides disabling assert() in 19 of the game's files, NDEBUG
+# gates intro_logos() at opentyr.c:844 -- so a debug build skips the intro.
+ifeq ($(BUILD_TYPE),release)
+CPPFLAGS  += -DNDEBUG
+endif
 
 ifeq ($(CONFIG_IN_CWD),1)
 CPPFLAGS  += -DSGI_CONFIG_IN_CWD
@@ -160,8 +221,13 @@ ifeq ($(FAST_NN_SCALER),1)
 CPPFLAGS  += -DSGI_FAST_NN_SCALER
 endif
 
-# Same flags, minus the force-included compat header (see COMPAT_SRCS).
-COMPAT_CPPFLAGS = $(filter-out $(COMPAT_INC),$(CPPFLAGS)) -I$(GAME_SRC)
+ifeq ($(VERSION_BANNER),1)
+CPPFLAGS  += -DSGI_VERSION_BANNER
+endif
+
+# Same flags, minus the force-included compat header (see COMPAT_SRCS), plus
+# -I$(OBJDIR) so sgi_version.c finds the generated sgi_version.h.
+COMPAT_CPPFLAGS = $(filter-out $(COMPAT_INC),$(CPPFLAGS)) -I$(GAME_SRC) -I$(OBJDIR)
 
 ifeq ($(WITH_NETWORK),1)
 CPPFLAGS  += -DWITH_NETWORK
@@ -169,7 +235,7 @@ CPPFLAGS  += -DWITH_NETWORK
 NET_LIBS   = -lSDL2_net -lsocket -lnsl
 endif
 
-CFLAGS     = $(ABIFLAGS) -std=iso9899:1999 -O2 -g \
+CFLAGS     = $(ABIFLAGS) -std=iso9899:1999 $(OPT_FLAGS) \
              -Wall -Wextra \
              -Wno-format-truncation -Wno-missing-field-initializers
 
@@ -223,9 +289,14 @@ LDFLAGS    = $(ABIFLAGS) -L$(SDL2_STAGE)/lib -L$(SYSROOT)/lib32
 LDLIBS     = $(NET_LIBS) -lSDL2 -lX11 -lXext -laudio -ldmedia -lpthread -lm
 
 # -----------------------------------------------------------------------------
-.PHONY: all clean check-sdl2 deploy sgi_deploy
+.PHONY: all clean check-sdl2 deploy sgi_deploy debug release
 
 all: check-sdl2 $(TARGET)
+
+# Re-enter make rather than setting variables here: OBJDIR, TARGET and the flags
+# are all read before any rule body runs, so a target cannot change them.
+debug:
+	@$(MAKE) --no-print-directory BUILD_TYPE=debug all
 
 check-sdl2:
 	@test -f "$(SDL2_STAGE)/lib/libSDL2.a" || { \
@@ -253,7 +324,7 @@ endif
 
 $(TARGET): $(OBJS) $(COMPAT_OBJS) $(SDL2_LINK_LIBS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(COMPAT_OBJS) $(LDLIBS)
-	$(OBJDUMP) -D $@ > opentyrian2000.lst
+	$(OBJDUMP) -D $@ > $(LISTING)
 
 # Objects depend on the exact flags they were compiled with.
 #
@@ -280,6 +351,43 @@ flags-check:
 	fi
 
 $(FLAGS_STAMP): flags-check ;
+
+# --- Generated version header ------------------------------------------------
+# The version reaches the binary through a generated *header*, not a -D.
+#
+# That is deliberate. Every knob here is a -D recorded in .build-flags above, so
+# putting the version in CPPFLAGS would mean recompiling all ~50 game objects on
+# every single commit, since PORT_VERSION changes with each one. A header is a
+# file, which make already tracks properly, so only the one TU that includes it
+# is rebuilt.
+#
+# Written via .new + cmp for the same reason as the flags stamp: rewriting it
+# unconditionally would make its mtime move on every `make` and recompile that TU
+# every time, for nothing.
+VERSION_H = $(OBJDIR)/sgi_version.h
+
+.PHONY: version-check
+version-check:
+	@mkdir -p $(OBJDIR)
+	@{ echo '/* Generated by make -- do not edit, do not commit. */'; \
+	   echo '#ifndef SGI_VERSION_H'; \
+	   echo '#define SGI_VERSION_H'; \
+	   echo '#define SGI_PORT_VERSION "$(PORT_VERSION)"'; \
+	   echo '#define SGI_BUILD_TYPE   "$(BUILD_TYPE)"'; \
+	   echo '#define SGI_SDL_REVISION "$(SDL_REVISION)"'; \
+	   echo '#define SGI_COMMIT_DATE  "$(COMMIT_DATE)"'; \
+	   echo '#endif'; \
+	 } > $(VERSION_H).new
+	@if cmp -s $(VERSION_H).new $(VERSION_H); then \
+	  rm -f $(VERSION_H).new; \
+	else \
+	  mv $(VERSION_H).new $(VERSION_H); \
+	  echo "version: $(PORT_VERSION) ($(BUILD_TYPE)), SDL $(SDL_REVISION), $(COMMIT_DATE)"; \
+	fi
+
+$(VERSION_H): version-check ;
+
+$(OBJDIR)/compat_sgi_version.o: $(VERSION_H)
 
 $(OBJDIR)/%.o: $(GAME_SRC)/%.c $(PROJECT_ROOT)/Makefile $(FLAGS_STAMP)
 	@mkdir -p $(OBJDIR)
@@ -309,21 +417,25 @@ deploy: all
 	cp -Rf "$(DEPLOY_DATA_DIR)/." "$(DEPLOY_TARGET_DIR)/data/"
 	@echo
 	@echo "Deployed to $(DEPLOY_TARGET_DIR):"
-	@echo "  opentyrian2000.bin  $$(du -h "$(TARGET)" | cut -f1)"
+	@echo "  $(TARGET)  $$(du -h "$(TARGET)" | cut -f1)"
 	@echo "  opentyrian.cfg      $$(basename "$(DEPLOY_CFG)")"
 	@echo "  config/             $$(ls -1 "$(DEPLOY_TARGET_DIR)/config" | wc -l) file(s)"
 	@echo "  data/               $$(ls -1 "$(DEPLOY_TARGET_DIR)/data" | wc -l) file(s), $$(du -sh "$(DEPLOY_TARGET_DIR)/data" | cut -f1)"
-	@# Skipped when sgi_deploy is what was asked for: it copies this tree
-	@# somewhere else and prints its own, correct, guest paths. Two conflicting
-	@# sets of instructions in one run is worse than none.
-	@case " $(MAKECMDGOALS) " in \
-	  *" sgi_deploy "*) ;; \
+	@# Skipped when sgi_deploy or release is what was asked for: each copies or
+	@# packs this tree elsewhere and reports its own, correct paths. Two
+	@# conflicting sets of instructions in one run is worse than none.
+	@#
+	@# release cannot be spotted via MAKECMDGOALS -- it re-enters make, so down
+	@# here the goal is plainly "deploy" -- hence the explicit RELEASE_STAGING
+	@# flag it passes in.
+	@case " $(MAKECMDGOALS) "/"$(RELEASE_STAGING)" in \
+	  *" sgi_deploy "*|*/1) ;; \
 	  *) echo; \
 	     echo "Then inside IRIX:"; \
 	     echo "  mkdir -p /shared && mount 192.168.0.1:/ /shared"; \
 	     echo "  mkdir -p $(TYRIAN_DIR)"; \
-	     echo "  cp $(DEPLOY_GUEST_DIR)/opentyrian2000.bin $(DEPLOY_GUEST_DIR)/opentyrian.cfg $(DEPLOY_GUEST_DIR)/data/* $(TYRIAN_DIR)/"; \
-	     echo "  cd $(TYRIAN_DIR) && chmod +x opentyrian2000.bin && ./opentyrian2000.bin";; \
+	     echo "  cp $(DEPLOY_GUEST_DIR)/$(TARGET) $(DEPLOY_GUEST_DIR)/opentyrian.cfg $(DEPLOY_GUEST_DIR)/data/* $(TYRIAN_DIR)/"; \
+	     echo "  cd $(TYRIAN_DIR) && chmod +x $(TARGET) && ./$(TARGET)";; \
 	esac
 
 # Push the staged tree on to the iris emulator's NFS share.
@@ -351,7 +463,7 @@ sgi_deploy: deploy
 	@echo
 	@echo "Copied $(DEPLOY_TARGET_DIR)"
 	@echo "    -> $(SGI_DEPLOY_DIR)"
-	@echo "  opentyrian2000.bin  $$(du -h "$(SGI_DEPLOY_DIR)/opentyrian2000.bin" | cut -f1)"
+	@echo "  $(TARGET)  $$(du -h "$(SGI_DEPLOY_DIR)/$(TARGET)" | cut -f1)"
 	@echo "  opentyrian.cfg      $$(basename "$(DEPLOY_CFG)")"
 	@echo "  config/             $$(ls -1 "$(SGI_DEPLOY_DIR)/config" | wc -l) file(s)"
 	@echo "  data/               $$(ls -1 "$(SGI_DEPLOY_DIR)/data" | wc -l) file(s)"
@@ -363,16 +475,86 @@ sgi_deploy: deploy
 	@echo "Then inside IRIX:"
 	@echo "  mkdir -p /shared && mount 192.168.0.1:/ /shared"
 	@echo "  mkdir -p $(TYRIAN_DIR)"
-	@echo "  cp /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/opentyrian2000.bin \\"
+	@echo "  cp /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/$(TARGET) \\"
 	@echo "     /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/opentyrian.cfg \\"
 	@echo "     /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/data/* $(TYRIAN_DIR)/"
-	@echo "  cd $(TYRIAN_DIR) && chmod +x opentyrian2000.bin && ./opentyrian2000.bin"
+	@echo "  cd $(TYRIAN_DIR) && chmod +x $(TARGET) && ./$(TARGET)"
 
 # Deliberately does not touch $(DEPLOY_TARGET_DIR): a deployed tree is the thing
 # the guest (or the real Indy) is currently running from, and blowing it away as
 # a side effect of rebuilding would be a nasty surprise. Remove it by hand.
+# --- Release packaging --------------------------------------------------------
+# Build a tagged release and pack it into two zips: one complete, one without
+# the 11 MB of game data for people who already have it.
+#
+# Strict on purpose. A release is a thing other people will hold on to, so it
+# must be reproducible from a name: HEAD has to sit exactly on a tag, the tree
+# has to be clean, and the SDL2 submodule has to be both clean and at the commit
+# this repository records. That last one matters more than it looks -- shipping a
+# binary built from an uncommitted submodule state means nobody, including you
+# later, can rebuild it.
+#
+# ALLOW_DIRTY=1 skips the checks for dry runs. The version then carries git's own
+# "-dirty" suffix, so a test archive can never be mistaken for a real one.
+RELEASE_DIR   = $(BUILD_ROOT)/release
+RELEASE_NAME  = opentyrian2000-sgi-$(PORT_VERSION)
+RELEASE_STAGE = $(RELEASE_DIR)/$(RELEASE_NAME)
+
+release:
+ifneq ($(BUILD_TYPE),release)
+	@echo "ERROR: release must be built with BUILD_TYPE=release, not '$(BUILD_TYPE)'."; exit 1
+endif
+ifneq ($(ALLOW_DIRTY),1)
+	@# --tags is load-bearing: without it git only considers *annotated* tags and
+	@# reports "no tag exactly matches <sha>" for a lightweight tag that is right
+	@# there, which reads as "you forgot to tag" when you did not.
+	@git -C $(PROJECT_ROOT) describe --exact-match --tags HEAD >/dev/null 2>&1 || { \
+	  echo "ERROR: HEAD is not tagged -- a release needs a name, not just a hash."; \
+	  echo "       Current version would be: $(PORT_VERSION)"; \
+	  echo "       Tag it first, e.g.:  git tag -a 0.2 -m 'release 0.2'"; \
+	  echo "       Or, for a dry run:   make release ALLOW_DIRTY=1"; exit 1; }
+	@test -z "$$(git -C $(PROJECT_ROOT) status --porcelain)" || { \
+	  echo "ERROR: working tree is not clean -- the release would not match the tag."; \
+	  git -C $(PROJECT_ROOT) status --short | sed 's/^/         /'; \
+	  echo "       Commit or stash, or:  make release ALLOW_DIRTY=1"; exit 1; }
+	@test -z "$$(git -C $(SDL2_SUBMODULE) status --porcelain)" || { \
+	  echo "ERROR: the SDL2 submodule has uncommitted changes."; \
+	  echo "       The binary would be unbuildable by anyone else, including you."; \
+	  git -C $(SDL2_SUBMODULE) status --short | sed 's/^/         /'; exit 1; }
+	@test "$$(git -C $(PROJECT_ROOT) ls-tree HEAD external/sdl2-irix | awk '{print $$3}')" \
+	    = "$$(git -C $(SDL2_SUBMODULE) rev-parse HEAD)" || { \
+	  echo "ERROR: the recorded submodule pointer is not where the submodule stands."; \
+	  echo "       recorded: $$(git -C $(PROJECT_ROOT) ls-tree HEAD external/sdl2-irix | awk '{print $$3}')"; \
+	  echo "       actual:   $$(git -C $(SDL2_SUBMODULE) rev-parse HEAD)"; \
+	  echo "       Commit the submodule pointer in this repository first."; exit 1; }
+endif
+	@rm -rf "$(RELEASE_STAGE)"
+	@rm -f "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip"
+	@$(MAKE) --no-print-directory deploy DEPLOY_TARGET_DIR="$(RELEASE_STAGE)" RELEASE_STAGING=1
+	@sed -e 's|@VERSION@|$(PORT_VERSION)|g' \
+	     -e 's|@COMMIT_DATE@|$(COMMIT_DATE)|g' \
+	     -e 's|@SDL_REVISION@|$(SDL_REVISION)|g' \
+	     -e 's|@TYRIAN_DIR@|$(TYRIAN_DIR)|g' \
+	     $(PROJECT_ROOT)/release/INSTALL.txt.in > "$(RELEASE_STAGE)/INSTALL.txt"
+	@cp -f $(PROJECT_ROOT)/opentyrian2000-master/COPYING "$(RELEASE_STAGE)/COPYING"
+	@# Zipped from RELEASE_DIR so the archive carries a single top-level
+	@# directory -- unpacking must not scatter 80 files into someone's cwd.
+	@cd "$(RELEASE_DIR)" && zip -q -r "$(RELEASE_NAME).zip" "$(RELEASE_NAME)"
+	@cd "$(RELEASE_DIR)" && zip -q -r "$(RELEASE_NAME)-nodata.zip" "$(RELEASE_NAME)" \
+	     -x "$(RELEASE_NAME)/data/*"
+	@echo
+	@echo "Release $(PORT_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)):"
+	@echo "  $(RELEASE_DIR)/$(RELEASE_NAME).zip         $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)  with data"
+	@echo "  $(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" | cut -f1)  without data"
+
+#
+# Removes BOTH build types, not just the one BUILD_TYPE currently names --
+# `make clean` after `make debug` should not leave the release tree behind, and
+# vice versa. That would be a stale artefact nobody goes looking for.
 clean:
-	rm -rf $(OBJDIR) $(TARGET) opentyrian2000.lst
+	rm -rf $(BUILD_ROOT)/obj $(BUILD_ROOT)/obj-debug \
+	       opentyrian2000.bin opentyrian2000.lst \
+	       opentyrian2000-debug.bin opentyrian2000-debug.lst
 
 # --- SDL2 patch series (generated on demand, NOT committed) -------------------
 # Write patches/sdl2-irix/ from the submodule's branch. The output is

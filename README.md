@@ -64,6 +64,16 @@ Single-player only, skipping Stage 1b entirely:
 make WITH_NETWORK=0
 ```
 
+An unoptimised build for debugging, with assertions enabled:
+
+```sh
+make debug        # -> opentyrian2000-debug.bin, -O0 -g3, no NDEBUG
+```
+
+It uses its own object directory, so switching between debug and release costs
+no rebuild. Note that dropping `NDEBUG` also **skips the intro** — `opentyr.c`
+gates `intro_logos()` on it — which is upstream's choice and usually welcome.
+
 A clean build is expected to produce **zero warnings**. `make clean` removes
 Stage 2 output only; Stage 1/1b live in `build/` and `lib/` and are not touched.
 
@@ -81,6 +91,30 @@ the in-guest paths that apply to them.
 Copy the files into `TYRIAN_DIR` on the target rather than running off the NFS
 mount — the game reads and writes config and saves in its working directory.
 
+## Releases
+
+```sh
+git tag -a 0.2 -m "release 0.2"
+make release
+```
+
+Produces two archives in `build/release/` — one complete, one without the 11 MB
+of game data — each with a single top-level directory and a generated
+`INSTALL.txt`.
+
+The version is taken from the tag and compiled in, so a running binary says what
+it is:
+
+```
+sgi: opentyrian-sgi 0.2 (release), commit 2026-08-25
+sgi: SDL2 2.0.14, submodule 1f1ae65
+```
+
+`release` refuses to run on an untagged commit, a dirty tree, or a submodule that
+does not match the recorded pointer — a release nobody can rebuild is worse than
+no release. `ALLOW_DIRTY=1` overrides for a dry run, and the resulting version
+carries git's `-dirty` suffix so the archive cannot be mistaken for a real one.
+
 ## Layout
 
 ```
@@ -92,6 +126,7 @@ opentyrian2000-master/    vendored game source; NEVER patched
 config/                   ready-made opentyrian.cfg variants for perf testing
 data/tyrian2000/          freeware Tyrian 2000 data (79 files)
 tools/                    guest profiling helpers for iris
+release/                  INSTALL.txt template used by `make release`
 doc/                      research notes
 lib/, build/              generated; both gitignored
 ```

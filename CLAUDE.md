@@ -43,8 +43,10 @@ git submodule update --init external/sdl2-irix   # once, if not cloned --recursi
 ./build-sdl2.sh        # Stage 1  -> lib/lib/libSDL2.a       (cross-built IRIX SDL2)
 ./build-sdl2_net.sh    # Stage 1b -> lib/lib/libSDL2_net.a   (network multiplayer)
 make                   # Stage 2  -> opentyrian2000.bin      (the game, network enabled)
+make debug             #          -> opentyrian2000-debug.bin (-O0 -g3, asserts on)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
 make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
+make release           #          -> two zips in build/release/ (needs a tag)
 ```
 
 `build-sdl2.sh` fails with the exact `git submodule` command to run if the
@@ -67,6 +69,8 @@ submodule is missing, rather than dying somewhere inside `tar`.
   channel swap on IRIX's BGR888 visual; see "Graphics mode report" below.
 - `make FPS_COUNTER=0` — leave out the frame rate counter. Default (`=2000`) is the
   reporting interval in milliseconds; see "Measuring frame rate" below.
+- `make VERSION_BANNER=0` — drop the two `sgi:` startup lines reporting the port
+  version, build type and SDL revision; see "Versioning and releases" below.
 - **8-bit palette output has no build switch** — it turns itself on at runtime
   when the X display is indexed, which is the default on real Indy hardware, and
   stays off on a 24-bit desktop. One binary covers both; see "8-bit palette
@@ -154,6 +158,9 @@ compat/sgi_hooks.h         # shared between the two compat TUs only (not the gam
                             # SDL hooks must agree on -- the 8/32-bit decision.
 SDL-CHANGES.md             # what each SDL2 commit changes and why; which of them
                             # form one chain that must not be split up
+compat/sgi_version.c       # the startup version banner; the only TU that includes
+                            # the generated build/obj/sgi_version.h
+release/INSTALL.txt.in     # template for the INSTALL.txt `make release` ships
 config/                    # ready-made opentyrian.cfg variants for video perf testing
 tools/iris-sample.sh       # samples the guest's instruction traceback from a running
                             # iris (freezes the guest per sample -- see "Profiling")
@@ -265,6 +272,79 @@ case, which surfaced several layers up as SDL's generic
 `Couldn't find matching render driver` renderer error. Fixed in the submodule as
 commit A2 (see PORTING.md "Bug #7") since it's a generic X11-backend bug, not
 IRIX/N32-specific — **rebuild all three stages** after touching that file.
+
+## Versioning and releases
+
+The build reports itself at startup, right after the game's own welcome banner:
+
+```
+sgi: opentyrian-sgi 0.1 (release), commit 2026-08-25
+sgi: SDL2 2.0.14, submodule 1f1ae65
+```
+
+The game's own `v2.1.???` on the line above is upstream's placeholder and is
+deliberately left alone — it is the version of Tyrian, not of this port.
+
+**The version comes from a generated header, not a `-D`.** `PORT_VERSION` is
+`git describe --tags --always --dirty`; the Makefile writes it into
+`build/obj/sgi_version.h` and only `compat/sgi_version.c` includes it. Upstream
+uses `-DOPENTYRIAN_VERSION` instead (`opentyrian2000-master/Makefile:59`), which
+would be wrong here: every `-D` lands in `.build-flags`, so a version in
+`CPPFLAGS` means recompiling all ~50 game objects on **every commit**. A header
+is a file, so make rebuilds the one translation unit that reads it. The header is
+rewritten only when its contents actually change, for the same reason the flags
+stamp is.
+
+**The date is the commit date (`%cs`), never the build date.** A build timestamp
+would make two builds of one commit differ, and byte-identical rebuilds are a
+property this project has already leaned on — it is how the git migration was
+shown to have changed no code.
+
+**`--tags` is load-bearing in every `git describe` here.** This project's tags are
+lightweight, and without `--tags` git considers only *annotated* ones and reports
+`no tag exactly matches <sha>` for a tag that is plainly there. That failure reads
+as "you forgot to tag" when you did not. Annotated tags (`git tag -a`) are
+slightly preferable for releases since they carry a message and a tagger, but
+lightweight ones work fine.
+
+### `make release`
+
+Builds, stages via `deploy`, and packs two archives into `build/release/`:
+
+| file | contents |
+| --- | --- |
+| `opentyrian2000-sgi-<ver>.zip` | binary, config, **data**, INSTALL.txt, COPYING |
+| `opentyrian2000-sgi-<ver>-nodata.zip` | the same without the 11 MB of game data |
+
+Both carry a single top-level directory, so unpacking cannot scatter 80 files
+into someone's working directory. `INSTALL.txt` is generated from
+`release/INSTALL.txt.in` with the version substituted in.
+
+It is **strict on purpose**, and refuses to run unless:
+
+- HEAD sits exactly on a tag — a release must be reproducible from a name;
+- the working tree is clean;
+- the SDL2 submodule is clean **and** at the commit this repository records.
+
+That last check matters more than it looks: a binary built from an uncommitted
+submodule state cannot be rebuilt by anyone, including you next month.
+`ALLOW_DIRTY=1` skips all of them for a dry run — the version then carries git's
+own `-dirty` suffix, so a test archive can never be mistaken for a real one.
+
+### `make debug`
+
+`-O0 -g3`, and **without `-DNDEBUG`**. It re-enters make with `BUILD_TYPE=debug`,
+which selects `build/obj-debug/` and `opentyrian2000-debug.bin`, so switching
+between debug and release costs no rebuild and a debug binary cannot be deployed
+by mistake. Each object directory carries its own `.build-flags`.
+
+Dropping `NDEBUG` does two things beyond enabling `assert()` in 19 of the game's
+files: `opentyr.c:844` wraps `intro_logos()` in `#ifdef NDEBUG`, so **a debug
+build skips the intro** and goes straight to the menu. That is upstream's
+deliberate choice, not a side effect — and convenient, but worth knowing before
+you conclude the intro is broken.
+
+`make clean` removes both build types, not just the currently selected one.
 
 ## Deploying and running
 
