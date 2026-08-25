@@ -10,26 +10,49 @@
 #include "SDL.h"
 
 /*
- * True when this frame may be written straight into the window surface as
- * 8-bit palette indices, bypassing the render texture entirely.
+ * True when the scaler may write straight into the window surface, so that the
+ * render texture is never touched and SDL_RenderCopy becomes a no-op.
  *
- * This is the whole of the 8-bit/32-bit decision, and it is made **at runtime,
- * per frame, from what the X server actually gave us** -- there is no build
- * switch. On an indexed display (a stock SGI Indy, whose default visual is
- * depth-8 PseudoColor) it turns itself on; on a 24-bit desktop it stays off and
- * everything behaves exactly as the stock 32-bit path. One binary covers both,
- * which matters because the target hardware and the test emulator disagree.
+ * This removes an entire copy of the picture per frame. The stock path writes
+ * every pixel to memory twice before the X server sees it: scaler -> texture,
+ * then SDL_RenderCopy texture -> window surface, then XShmPutImage -> VRAM.
+ * Writing the surface directly drops the middle step -- at 2x, ~6.1 MB of byte
+ * traffic per frame becomes ~3.1 MB.
  *
- * Requires the window surface to really be INDEX8 *and* the picture to land at
- * the surface origin covering it exactly (SCALE_CENTER with the window sized to
- * the scaler) -- writing into the surface ignores the dst_rect that
- * SDL_RenderCopy would otherwise honour, so anything letterboxed or scaled must
- * fall back. The player can change those from the menu mid-run, hence a live
- * check rather than anything cached at startup.
+ * The decision is made **at runtime, per frame, from what the X server actually
+ * gave us**; there is no build switch, because the deployment hardware and the
+ * test emulator disagree and one binary has to cover both. Three conditions:
  *
- * Both sgi_lock_texture() (which hands out the surface pixels) and nn_32()
- * (which decides between byte and 32-bit stores) must agree, hence this being
- * shared rather than duplicated.
+ *  - The window surface holds what the scaler produces: either INDEX8 (an
+ *    indexed display -- a stock Indy is depth-8 PseudoColor -- where the scaler
+ *    writes palette indices), or a 32-bit format equal to the texture format,
+ *    which native_texture_format() already made the window's own. On an O2's
+ *    24-bit desktop that is the RGB888 case; there is no conversion left to do,
+ *    only a copy to avoid.
+ *  - The picture lands at the surface origin and covers it exactly
+ *    (SCALE_CENTER, window sized to the scaler). Writing the surface ignores
+ *    the dst_rect SDL_RenderCopy would honour, so anything letterboxed or
+ *    scaled must fall back. The player can change both from the menu mid-run,
+ *    hence a live check rather than something cached at startup.
+ *  - SGI_SKIP_REDUNDANT_CLEAR is compiled in. This one is not a property of the
+ *    display: scale_and_flip() runs the scaler *before* SDL_RenderClear, so
+ *    without that hook to skip it the clear would wipe the frame the scaler
+ *    just wrote and the screen would go black. The clear hook skips on exactly
+ *    the geometry tested above, so the two agree whenever both are enabled --
+ *    but a `make SKIP_REDUNDANT_CLEAR=0` build must not silently produce a
+ *    black window.
+ */
+SDL_bool sgi_direct_surface_active(void);
+
+/*
+ * The indexed sub-case of the above: the surface is INDEX8, so the scaler must
+ * store one byte per pixel instead of a Uint32 and the palette has to be pushed
+ * to the X colormap.
+ *
+ * Kept separate from sgi_direct_surface_active() because only two callers care
+ * about the depth -- nn_32(), which picks between byte and 64-bit stores, and
+ * the SDL_RenderCopy hook, which syncs the palette. Everything else (lock,
+ * unlock, skipping the copy) is identical at both depths.
  */
 SDL_bool sgi_palette_direct_active(void);
 

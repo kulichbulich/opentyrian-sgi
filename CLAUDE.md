@@ -642,10 +642,36 @@ should be attempted:
   the emulated XMAP/CMAP; and a private colormap brings back 8-bit desktop colour
   flashing on focus change.
 
-**B is implemented** (see "8-bit palette output" below) and it subsumes A: writing indices
+**Both are implemented, and A had to be done separately after all.** B (see
+"8-bit palette output" below) subsumes A on an *indexed* display: writing indices
 straight into the window surface removes the redundant `SDL_RenderCopy` as a side
 effect. Measured 38–44.8 fps at 2x under `iris_jit`, against 31 for the 32-bit
-path. A on its own was never implemented and no longer needs to be.
+path.
+
+An earlier revision of this file concluded from that "A on its own was never
+implemented and no longer needs to be". **That was wrong, and a real O2 proved
+it**: B only engages when the X server hands SDL an INDEX8 surface, and an O2's
+desktop is 24-bit. On that machine the game ran the full stock path with the
+redundant copy intact — the very thing A exists to remove — because the only
+implementation of "write the surface directly" was gated on the depth.
+
+A is now the same code path: `direct_surface_target()`
+(`compat/sgi_sdl_hooks.c`) accepts either an INDEX8 surface **or** a 32-bit one
+whose format equals the texture format, which `native_texture_format()` has
+already made the window's own. `sgi_palette_direct_active()` remains the
+indexed-only sub-case, because only `nn_32`'s store width and the palette sync
+care about depth. So the byte traffic at 2x is now ~3.1 MB on a 24-bit desktop
+and ~0.83 MB on an indexed one, and the startup report says which:
+
+```
+video: window surface SDL_PIXELFORMAT_RGB888, texture SDL_PIXELFORMAT_RGB888 -- direct 32-bit, texture unused, no RenderCopy
+```
+
+**The generalisable lesson:** a runtime-gated optimisation is only as good as
+the gate, and "the emulator and the target both benefit" was an assumption that
+went unchecked because the emulator was reconfigured to 24-bit precisely to
+*avoid* the indexed path. Two different machines, two different gates, and the
+one nobody could test took the slow branch in silence.
 
 ## There is no ~32.5 fps ceiling — that hypothesis was wrong
 

@@ -99,13 +99,19 @@ void sgi_show_window_verbose(SDL_Window *window)
 	{
 		const char *verdict;
 
-		/* On an indexed display the texture is never drawn from: the scaler writes
-		   indices straight into the window surface and SDL_RenderCopy is a
-		   no-op. Reporting the formats as a MISMATCH would be alarming and
-		   wrong -- there is nothing left to convert. The texture still exists
-		   only so the scaler can read its dimensions via SDL_QueryTexture. */
+		/* In direct mode the texture is never drawn from: the scaler writes
+		   straight into the window surface and SDL_RenderCopy is a no-op.
+		   Reporting the formats as a MISMATCH would be alarming and wrong --
+		   there is nothing left to convert. The texture still exists only so
+		   the scaler can read its dimensions via SDL_QueryTexture.
+
+		   Worth distinguishing the two on the line, because which one you get
+		   is decided by the X server and is the single biggest thing to check
+		   when the frame rate is not what was expected. */
 		if (sgi_palette_direct_active())
-			verdict = "texture unused, scaler writes the surface directly";
+			verdict = "direct 8-bit, texture unused, no RenderCopy";
+		else if (sgi_direct_surface_active())
+			verdict = "direct 32-bit, texture unused, no RenderCopy";
 		else
 			verdict = (main_window_tex_format != NULL
 			           && main_window_tex_format->format == target->format->format)
@@ -219,16 +225,42 @@ SDL_Texture *sgi_create_native_texture(SDL_Renderer *renderer, Uint32 format,
  * exists and what it saves, and compat/sgi_hooks.h for the runtime condition.
  */
 
-SDL_bool sgi_palette_direct_active(void)
+/*
+ * The one place the decision is made. Returns the window surface when the
+ * scaler may write into it directly, NULL when the texture path has to stand.
+ * See compat/sgi_hooks.h for what each condition is protecting against.
+ */
+static SDL_Surface *direct_surface_target(void)
 {
+#ifndef SGI_SKIP_REDUNDANT_CLEAR
+	/* scale_and_flip() clears *after* running the scaler, so without the hook
+	   that skips it there is nothing to write into that survives to the
+	   present. Not a display property -- a build-configuration one. */
+	return NULL;
+#else
 	if (main_window == NULL || scaling_mode != SCALE_CENTER)
-		return SDL_FALSE;
+		return NULL;
 
 	SDL_Surface *const target = SDL_GetWindowSurface(main_window);
 
-	if (target == NULL || target->format == NULL ||
-	    target->format->format != SDL_PIXELFORMAT_INDEX8)
-		return SDL_FALSE;
+	if (target == NULL || target->format == NULL)
+		return NULL;
+
+	/* The surface has to already hold what the scaler produces, or bypassing
+	   SDL_RenderCopy would skip a conversion rather than just a copy.
+
+	   INDEX8 is the indexed display: the scaler writes palette indices, and the
+	   texture (which native_texture_format() kept at 32 bpp, INDEX8 being
+	   unusable as a texture format) is simply never read.
+
+	   Otherwise the surface must match the texture format exactly. On a 24-bit
+	   desktop native_texture_format() has already set that to the window's own
+	   format, so this normally holds -- and when it does, SDL_RenderCopy was
+	   doing nothing but moving a megabyte from one buffer to another. */
+	if (target->format->format != SDL_PIXELFORMAT_INDEX8 &&
+	    (main_window_tex_format == NULL ||
+	     main_window_tex_format->format != target->format->format))
+		return NULL;
 
 	/* The scaler writes at the surface origin, so the picture must start there
 	   and cover the surface exactly -- otherwise the dst_rect that
@@ -236,17 +268,37 @@ SDL_bool sgi_palette_direct_active(void)
 	int window_w = 0, window_h = 0;
 	SDL_GetWindowSize(main_window, &window_w, &window_h);
 
-	return (window_w == (int)scalers[scaler].width &&
-	        window_h == (int)scalers[scaler].height) ? SDL_TRUE : SDL_FALSE;
+	if (window_w != (int)scalers[scaler].width ||
+	    window_h != (int)scalers[scaler].height)
+		return NULL;
+
+	return target;
+#endif
+}
+
+SDL_bool sgi_direct_surface_active(void)
+{
+	return direct_surface_target() != NULL ? SDL_TRUE : SDL_FALSE;
+}
+
+SDL_bool sgi_palette_direct_active(void)
+{
+	SDL_Surface *const target = direct_surface_target();
+
+	return (target != NULL &&
+	        target->format->format == SDL_PIXELFORMAT_INDEX8)
+	           ? SDL_TRUE : SDL_FALSE;
 }
 
 int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
                      void **pixels, int *pitch)
 {
-	if (sgi_palette_direct_active())
-	{
-		SDL_Surface *const target = SDL_GetWindowSurface(main_window);
+	SDL_Surface *const target = direct_surface_target();
 
+	if (target != NULL)
+	{
+		/* The surface's own pitch, not width*bpp: X11 pads scanlines, and every
+		   scaler takes the pitch from here rather than assuming one. */
 		*pixels = target->pixels;
 		*pitch = target->pitch;
 		return 0;
@@ -258,7 +310,7 @@ int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
 void sgi_unlock_texture(SDL_Texture *texture)
 {
 	/* Nothing was locked in the direct case, so there is nothing to unlock. */
-	if (sgi_palette_direct_active())
+	if (direct_surface_target() != NULL)
 		return;
 
 	SDL_UnlockTexture(texture);
@@ -305,13 +357,15 @@ static void sync_surface_palette(SDL_Surface *target)
 int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
                     const SDL_Rect *srcrect, const SDL_Rect *dstrect)
 {
-	if (sgi_palette_direct_active())
-	{
-		/* The pixels are already in the window surface; only the colours still
-		   have to catch up, and this is the last point before the present. */
-		SDL_Surface *const target = SDL_GetWindowSurface(main_window);
+	SDL_Surface *const target = direct_surface_target();
 
-		if (target != NULL && target->format != NULL &&
+	if (target != NULL)
+	{
+		/* The pixels are already in the window surface. At 32 bpp that is the
+		   whole story and this call simply disappears; only an indexed surface
+		   has colours left to catch up, and this is the last point before the
+		   present. */
+		if (target->format->format == SDL_PIXELFORMAT_INDEX8 &&
 		    target->format->palette != NULL && main_window_tex_format != NULL)
 			sync_surface_palette(target);
 
