@@ -17,8 +17,17 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "${HERE}/cross-env.sh"
 
-NET_SRC="${SGI_ROOT}/Game/opentyrian2000-master-esp/components/SDL3_net"
+# Vendored in-repo; see external/sdl2_net/PROVENANCE.md. This used to reach out
+# to a sibling Game/opentyrian2000-master-esp/ tree at build time -- a
+# dependency nothing versioned, which broke silently the moment that directory
+# was deleted.
+NET_SRC="${PROJECT_ROOT}/external/sdl2_net"
 VENDOR="${BUILD_ROOT}/sdl2_net"
+
+if [ ! -f "${NET_SRC}/SDLnet.c" ]; then
+  echo "ERROR: vendored SDL_net sources not found at ${NET_SRC}" >&2
+  exit 1
+fi
 
 if [ ! -f "${SDL2_STAGE}/include/SDL2/SDL.h" ]; then
   echo "ERROR: staged SDL2 not found. Run ./build-sdl2.sh first."; exit 1
@@ -35,9 +44,10 @@ cp "${NET_SRC}/SDLnet.c" \
    "${NET_SRC}/SDL_net.h" \
    "${VENDOR}/"
 
-echo "==> Retargeting header from SDL3 to SDL2"
-# <SDL3/SDL.h>  ->  "SDL.h"  (resolved via -I<stage>/include/SDL2)
-sed -i 's|#include <SDL3/SDL.h>|#include "SDL.h"|' "${VENDOR}/SDL_net.h"
+# NOTE: the <SDL3/SDL.h> -> "SDL.h" retarget that used to happen here as a
+# `sed -i` is already applied to the vendored copy (external/sdl2_net/SDL_net.h).
+# Same reasoning as the SDL2 patches in build-sdl2.sh: sed exits 0 when nothing
+# matched, so a stale pattern would have been indistinguishable from success.
 
 echo "==> Cross-compiling libSDL2_net.a"
 cd "${VENDOR}"
