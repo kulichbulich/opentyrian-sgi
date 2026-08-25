@@ -99,6 +99,10 @@ submodule is missing, rather than dying somewhere inside `tar`.
   the draw rate; see "Measuring frame rate" below.
 - `make VERSION_BANNER=0` — drop the two `sgi:` startup lines reporting the port
   version, build type and SDL revision; see "Versioning and releases" below.
+- `make SUBMODULE_CHECK=error` — refuse to build when the SDL2 submodule is not
+  at the commit this repository records, or has uncommitted changes. Default
+  (`=warn`) prints it and carries on, because that state is a normal stage of the
+  edit/build/test-on-hardware loop; `=off` says nothing. See stale-build trap #5.
 - `make TRIM_SCALERS=0` — restore upstream's nine-entry Scaler menu. Default
   (`=1`) offers 1x/2x/3x/4x and nothing else, because the other five interpolate
   colours: meaningless on an indexed Indy, and on a truecolor machine picking one
@@ -1451,11 +1455,35 @@ and the change simply is not in it. All five have actually happened here.
    every `build/obj/*.d`. After relocating the checkout, 184 files still named the
    old location. **`rm -rf build lib` and rebuild all three stages** after any
    move — not `make clean`, which deliberately spares Stage 1/1b.
-5. **Committing to the submodule without committing the superproject.** The build
-   uses the submodule's *working tree*, so your fix is live locally while the
-   recorded pointer still names the previous commit. A fresh clone then silently
-   builds without it. `git status` shows this as a modified `external/sdl2-irix`
-   entry — do not ignore that line.
+5. **The submodule's working tree is not the recorded pointer.** The build uses
+   whatever is checked out in `external/sdl2-irix`, not the commit this
+   repository records, so both of these silently change what you are building:
+   committing in the submodule without committing the pointer here, and simply
+   **leaving the submodule on another branch**. The second one bit after
+   preparing the upstream PR — the tree was left on `upstream-pr`, which is
+   `irix-opentyrian` minus the diagnostics commit, and the game then built
+   without them.
+
+   **`make` now says so**, which is the one trap in this list the build catches
+   by itself:
+
+   ```
+   warn: the SDL2 submodule is not at the commit this repository records.
+            recorded 1c0a60a  <- what a fresh clone would build
+            checked out 6307dc8 on branch 'upstream-pr'  <- what THIS build uses
+   ```
+
+   **The test is the commit, not the branch name.** A fresh clone and
+   `git submodule update` both leave the submodule in *detached HEAD*, which is
+   correct and has no branch at all — a branch-name check would reject exactly
+   the right setup, and wave through a stale commit on the expected branch.
+
+   **It warns rather than fails**, because the disagreement is a normal stage of
+   this project's workflow: edit the submodule, build, deploy, run it on the real
+   machine, and only then commit. A7 took three such rounds. `make release` does
+   refuse, which is where refusing belongs — an unreproducible build only matters
+   once it leaves this machine. `SUBMODULE_CHECK=error` makes it fatal here too;
+   `=off` silences it.
 
 6. **Editing a header used to rebuild nothing.** Objects depended on their `.c`
    file, the `Makefile` and `.build-flags` — and on no header at all. Changing

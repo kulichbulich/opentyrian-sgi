@@ -379,14 +379,62 @@ LDFLAGS    = $(ABIFLAGS) -L$(SDL2_STAGE)/lib -L$(SYSROOT)/lib32
 LDLIBS     = $(NET_LIBS) -lSDL2 -lX11 -lXext -laudio -ldmedia -lpthread -lm
 
 # -----------------------------------------------------------------------------
-.PHONY: all clean check-sdl2 deploy sgi_deploy debug release
+.PHONY: all clean check-sdl2 check-submodule deploy sgi_deploy debug release
 
-all: check-sdl2 $(TARGET)
+all: check-submodule check-sdl2 $(TARGET)
 
 # Re-enter make rather than setting variables here: OBJDIR, TARGET and the flags
 # are all read before any rule body runs, so a target cannot change them.
 debug:
 	@$(MAKE) --no-print-directory BUILD_TYPE=debug all
+
+# Say so when the SDL2 the build is about to use is not the SDL2 this repository
+# records. See "Stale-build traps" #5 in CLAUDE.md; this is that trap, caught.
+#
+# THE TEST IS THE COMMIT, NOT THE BRANCH NAME, and that is not a detail. A fresh
+# clone and `git submodule update` both leave the submodule in **detached HEAD**,
+# which is the correct state and has no branch at all -- a branch-name check
+# would reject exactly the setup that is right, and pass a stale commit on the
+# expected branch. What matters is only whether HEAD equals the recorded gitlink.
+#
+# A WARNING, NOT AN ERROR, by default, because the disagreement is a normal part
+# of this project's workflow: edit the submodule, build, deploy, run it on the
+# real machine, and only then commit -- SDL fix A7 took three such rounds. An
+# error here would make the tree unbuildable during the only workflow it has.
+# `make release` does refuse, which is where refusing belongs; a build that
+# nobody can reproduce is only a problem once it leaves this machine.
+#
+#   SUBMODULE_CHECK=error   fail instead of warning
+#   SUBMODULE_CHECK=off     say nothing
+SUBMODULE_CHECK ?= warn
+
+check-submodule:
+ifneq ($(SUBMODULE_CHECK),off)
+	@# Silent when there is no git or no submodule checkout: an exported tarball
+	@# has neither, and must still build.
+	@if git -C "$(SDL2_SUBMODULE)" rev-parse HEAD >/dev/null 2>&1 && \
+	    git -C "$(PROJECT_ROOT)" rev-parse HEAD >/dev/null 2>&1; then \
+	  recorded=$$(git -C "$(PROJECT_ROOT)" ls-tree HEAD external/sdl2-irix 2>/dev/null | awk '{print $$3}'); \
+	  actual=$$(git -C "$(SDL2_SUBMODULE)" rev-parse HEAD); \
+	  branch=$$(git -C "$(SDL2_SUBMODULE)" branch --show-current); \
+	  dirty=$$(git -C "$(SDL2_SUBMODULE)" status --porcelain); \
+	  bad=0; \
+	  if [ -n "$$recorded" ] && [ "$$recorded" != "$$actual" ]; then \
+	    bad=1; \
+	    echo "$(SUBMODULE_CHECK): the SDL2 submodule is not at the commit this repository records."; \
+	    echo "         recorded $$(echo $$recorded | cut -c1-7)  <- what a fresh clone would build"; \
+	    echo "         checked out $$(echo $$actual | cut -c1-7)$${branch:+ on branch '$$branch'}  <- what THIS build uses"; \
+	    echo "         Commit the pointer here, or: git submodule update"; \
+	  fi; \
+	  if [ -n "$$dirty" ]; then \
+	    bad=1; \
+	    echo "$(SUBMODULE_CHECK): the SDL2 submodule has uncommitted changes; this build includes"; \
+	    echo "         them and a fresh clone would not:"; \
+	    git -C "$(SDL2_SUBMODULE)" status --short | sed 's/^/           /'; \
+	  fi; \
+	  if [ $$bad = 1 ] && [ "$(SUBMODULE_CHECK)" = error ]; then exit 1; fi; \
+	fi
+endif
 
 check-sdl2:
 	@test -f "$(SDL2_STAGE)/lib/libSDL2.a" || { \
