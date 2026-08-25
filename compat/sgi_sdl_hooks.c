@@ -474,6 +474,12 @@ void sgi_render_present(SDL_Renderer *renderer)
 		SDL_RenderPresent(renderer);
 	}
 
+#ifndef SGI_FPS_COUNTER
+	/* Built without the counter; the wrapper still exists because gl-zoom
+	   needs somewhere to present from. */
+	(void)0;
+}
+#else
 	static Uint32 first_ticks = 0;
 	static Uint32 interval_ticks = 0;
 	static unsigned long interval_frames = 0;
@@ -505,6 +511,7 @@ void sgi_render_present(SDL_Renderer *renderer)
 	interval_ticks = now;
 	interval_frames = 0;
 }
+#endif /* SGI_FPS_COUNTER */
 
 /*
  * Cap the audio output rate, and report what SDL negotiated.

@@ -263,15 +263,21 @@ extern int sgi_render_clear(struct SDL_Renderer *renderer);
  *
  * scale_and_flip()'s SDL_RenderPresent() is the frame boundary; see
  * compat/sgi_sdl_hooks.c. Build with FPS_COUNTER=0 to leave it out.
+ *
+ * SGI_GL_ZOOM also needs this hook, and needs it for correctness rather than
+ * for reporting: in that mode the picture never enters the window surface, so
+ * the frame reaches the screen from inside the wrapper and a build without it
+ * would show nothing at all. Hence the two conditions -- FPS_COUNTER=0 used to
+ * silently disable hardware zoom.
  */
-#ifdef SGI_FPS_COUNTER
+#if defined(SGI_FPS_COUNTER) || defined(SGI_GL_ZOOM)
 
 struct SDL_Renderer;
 extern void sgi_render_present(struct SDL_Renderer *renderer);
 
 #define SDL_RenderPresent(renderer) sgi_render_present(renderer)
 
-#endif /* SGI_FPS_COUNTER */
+#endif /* SGI_FPS_COUNTER || SGI_GL_ZOOM */
 
 /*
  * Audio output rate override + a report of what SDL actually negotiated.
