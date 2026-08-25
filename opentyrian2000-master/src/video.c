@@ -37,7 +37,9 @@ const char *const scaling_mode_names[ScalingMode_MAX] = {
 };
 
 int fullscreen_display;
-ScalingMode scaling_mode = SCALE_INTEGER;
+// SGI port: Center, always. See set_scaling_mode_by_name() below and CLAUDE.md
+// "Scaling mode"; the Setup -> Graphics menu no longer offers a choice.
+ScalingMode scaling_mode = SCALE_CENTER;
 static SDL_Rect last_output_rect = { 0, 0, vga_width, vga_height };
 
 SDL_Surface *VGAScreen, *VGAScreenSeg;
@@ -293,17 +295,18 @@ bool init_scaler(unsigned int new_scaler)
 	return true;
 }
 
+// SGI port: this build only does Center, so an opentyrian.cfg naming anything
+// else is accepted and ignored rather than obeyed. Without this, a config file
+// written before the menu item was removed would put the game into Integer or
+// Fit mode with no way back -- and both of those turn off the direct-surface
+// and hardware-zoom paths, i.e. most of this port's performance, silently.
+// The file is rewritten as 'Center' on exit, so it fixes itself after one run.
 bool set_scaling_mode_by_name(const char *name)
 {
-	for (int i = 0; i < ScalingMode_MAX; ++i)
-	{
-		 if (strcmp(name, scaling_mode_names[i]) == 0)
-		 {
-			 scaling_mode = i;
-			 return true;
-		 }
-	}
-	return false;
+	(void)name;
+
+	scaling_mode = SCALE_CENTER;
+	return true;
 }
 
 void JE_clr256(SDL_Surface *screen)

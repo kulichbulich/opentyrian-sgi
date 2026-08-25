@@ -228,10 +228,31 @@ opentyrian2000.lst          # its objdump disassembly (for debugging)
 ```
 
 **Rule of thumb:** `lib/` is what Stage 2 links against; `build/` is disposable
-working state for all three stages; `opentyrian2000-master/src/*.c` stays
-pristine — every IRIX-specific fix for the game is isolated into `compat/`,
-never patched into the vendored sources. SDL2 is the one thing that could not be
-handled that way, so it is a submodule you edit and commit to normally.
+working state for all three stages; **every IRIX-specific fix for the game is
+isolated into `compat/`**, never patched into `opentyrian2000-master/src`. SDL2
+is the one thing that could not be handled that way, so it is a submodule you
+edit and commit to normally.
+
+**The exception, and it is a narrow one.** That rule is about *fixes* — anything
+that exists because the target is IRIX. It keeps them legible as a set and
+means a newer game release can be dropped in without hunting for them. It is
+not a rule about **fork decisions**: choices this port makes about what the game
+*is*, which have no compat-layer equivalent because there is nothing to
+intercept. Removing a menu item is the clear case — `setupMenu()`'s table is a
+`static const` local, so no macro, no symbol and no wrapper can reach it, and
+the alternative is a menu entry that is present and does nothing.
+
+Four such edits exist, all in the "this port only does Center" decision below:
+
+| file | edit |
+| --- | --- |
+| `opentyr.c` | the Scaling Mode menu item, its enum member, its three `case`s and its two picker helpers |
+| `video.c` | `scaling_mode` defaults to `SCALE_CENTER`, and `set_scaling_mode_by_name()` ignores its argument |
+| `config.c` | the built-in default scaler is `"2x"`, not the `"Scale2x"` this build no longer has |
+
+Keep it that way: a *fix* that could live in `compat/` and does not is a
+regression, and `git diff` on that directory should stay short enough to read
+in one go.
 
 ## Where the SDL2 changes live
 
@@ -634,9 +655,10 @@ the game rewrites the whole file on exit, which drops them.
 Why the variants matter: `scale_and_flip()` (`video.c`) runs a software scaler into
 a 32-bit RGB888 texture (`int bpp = 32; // TODOSDL2`), then `SDL_RenderClear` +
 `SDL_RenderCopy` over the whole window through SDL's software renderer. With
-`scaling_mode = Integer` (the default) the destination rect grows with the window
-(`calc_dst_render_rect`), so cost scales with window *area* — this is why a
-maximised window crawls. The IRIX guest now runs a **24-bit** X visual, so the
+`scaling_mode = Integer` — upstream's default, and the reason this port no longer
+offers the setting at all (see "Scaling mode: Center, always") — the destination
+rect grows with the window (`calc_dst_render_rect`), so cost scales with window
+*area*; this is why a maximised window crawled. The IRIX guest now runs a **24-bit** X visual, so the
 hardcoded 32-bit texture format matches the window surface and no per-pixel colour
 conversion happens (it used to be RGB888 → INDEX8 on the old 8-bit PseudoColor
 visual, which is what made everything crawl).
@@ -1173,6 +1195,44 @@ only the four rectangles around the picture — which is also why it cannot be a
 **Constraint:** `Scale2x`/`Scale3x`/`hqNx` interpolate colours, which is
 meaningless in an indexed space. With `TRIM_SCALERS=1` (the default) they are
 not offered; see "The scaler list" below.
+
+## Scaling mode: Center, always
+
+Setup -> Graphics offers **Display** and **Scaler**, and nothing else. The
+"Scaling Mode" item is gone, and `scaling_mode` is `SCALE_CENTER` from start to
+finish.
+
+It is not a preference. Center is the only mode in which the picture is the
+scaler's own size at the scaler's own pixels, and that is the precondition for
+both fast display paths: `direct_surface_target()` and `sgi_glzoom_active()`
+each require it, because writing the window surface -- or handing a rectangle to
+`lrectwrite` -- cannot reproduce a `dst_rect` that stretches. Integer and the two
+Fit modes drop the game to the texture path, and picking one used to release
+the hardware zoom **for the rest of the session**. A menu item whose only effect
+is to silently cost most of the port's performance is not worth having.
+
+Three edits carry it, and they are in the game tree rather than `compat/`
+because there is no seam -- see "Rule of thumb" above:
+
+- `opentyr.c`: the menu item, its enum member, its three `case`s and the two
+  picker helpers.
+- `video.c`: `scaling_mode` is initialised to `SCALE_CENTER` instead of
+  `SCALE_INTEGER`.
+- `video.c`: `set_scaling_mode_by_name()` ignores its argument and sets Center.
+  **That one is load-bearing, not tidiness**: an `opentyrian.cfg` written before
+  this change -- or by hand -- would otherwise put the game into Integer with the
+  menu item gone, i.e. no way back short of editing the file. Since `config.c`
+  writes the mode out again on exit, one run repairs the file.
+
+`scaling_mode_names[]` and the `ScalingMode` enum are deliberately left intact:
+the startup report and `report_geometry()` print the name, and `config.c` still
+writes it.
+
+**The default scaler is 2x.** `config.c`'s built-in default said `"Scale2x"`,
+which this build no longer has; it now says `"2x"` outright. The alias table in
+`compat/sgi_scalers.c` would have mapped it anyway, but a default that only
+works because of a compatibility shim for a removed name is a trap for whoever
+changes the shim.
 
 ## The scaler list
 

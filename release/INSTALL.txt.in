@@ -72,8 +72,9 @@ size. Copy one over opentyrian.cfg:
   opentyrian-B-2x-center.cfg        640x400, pixel doubling  default
   opentyrian-D-4x-center.cfg        1280x800, 4x             heaviest
 
-Setup -> Graphics -> Scaler offers those four factors and nothing else; 2x is
-the default. Upstream also ships Scale2x, Scale3x and hqNx, which interpolate
+Setup -> Graphics has two settings, Display and Scaler.
+
+Scaler offers those four factors and nothing else; 2x is the default. Upstream also ships Scale2x, Scale3x and hqNx, which interpolate
 colours. They are left out because that is meaningless on an indexed display,
 and because on a truecolor one it turns off the hardware zoom -- worth 4x at
 1280x800.
@@ -83,6 +84,11 @@ keeps whatever size the scaler gives it and is centred on black, so 4x fills far
 more of the screen than 1x does. Fullscreen is also the only way to get a true
 1280-wide picture on a 1280-wide desktop: 4Dwm reserves screen edge for the
 window frame, so a 4x window loses a 16-pixel strip.
+
+Upstream's third setting, Scaling Mode, is gone. Only "Center" keeps the picture
+at the scaler's own pixels, which is what both of this port's fast display paths
+need; the other modes stretch, and choosing one silently cost most of the
+performance.
 
 The game paces itself, and the cap is a *setting*, not a property of the machine:
 "Game Speed" in the options menu selects between roughly 14 and 49 fps. It is
