@@ -22,7 +22,7 @@
 #   things like HAVE_SYSCTLBYNAME=1 (macOS/BSD-only) that break the IRIX build.
 #   The only fix is to let `configure` regenerate include/SDL_config.h in the
 #   SAME directory the public headers live in. To keep the vendored
-#   Library/sdl2-irix tree pristine, we do this in a disposable working copy
+#   external/sdl2-irix submodule pristine, we do this in a disposable working copy
 #   instead of the original.
 #
 # NOTE: cross-configuring autotools cannot run target test binaries, so a few
@@ -33,15 +33,22 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "${HERE}/cross-env.sh"
 
-SDL2_SRC="${SGI_ROOT}/Library/sdl2-irix"
+SDL2_SRC="${PROJECT_ROOT}/external/sdl2-irix"
 WORK_DIR="${BUILD_ROOT}/sdl2"
 WORK_SRC="${WORK_DIR}/src"
+
+if [ ! -f "${SDL2_SRC}/configure" ]; then
+    echo "ERROR: SDL2 sources not found at ${SDL2_SRC}" >&2
+    echo "       The submodule is not checked out. Run:" >&2
+    echo "           git submodule update --init external/sdl2-irix" >&2
+    exit 1
+fi
 
 echo "==> Cleaning previous staging/work dirs"
 rm -rf "${SDL2_STAGE}" "${WORK_DIR}"
 mkdir -p "${SDL2_STAGE}" "${WORK_DIR}"
 
-echo "==> Copying sdl2-irix into a disposable working tree (keeps Library/sdl2-irix pristine)"
+echo "==> Copying sdl2-irix into a disposable working tree (keeps the submodule pristine)"
 mkdir -p "${WORK_SRC}"
 tar -C "${SDL2_SRC}" \
     --exclude=./test \
@@ -50,27 +57,17 @@ tar -C "${SDL2_SRC}" \
     --exclude=./android-project \
     -cf - . | tar -C "${WORK_SRC}" -xf -
 
-echo "==> Patching IRIX N32/MIPSPro signal() prototype mismatch (target-specific, working copy only)"
-# The sysroot's sys/signal.h declares signal()/sa_handler with a K&R-style
-# "void (*)(void)" handler type under IRIX's default (_SGIAPI) mode, instead
-# of the POSIX "void (*)(int)". The ABI is identical on MIPS (the int arg is
-# passed in a register regardless of the declared prototype), so a local cast
-# to the header's expected type is the standard, minimal fix used by portable
-# software on IRIX -- no header/config change needed.
-sed -i \
-  -e 's/signal(sig, SDL_HandleSIG);/signal(sig, (void (*)(void))SDL_HandleSIG);/' \
-  -e 's/action\.sa_handler = SDL_HandleSIG;/action.sa_handler = (void (*)(void))SDL_HandleSIG;/' \
-  "${WORK_SRC}/src/events/SDL_quit.c"
-
-echo "==> Patching SDL_getenv.c: missing HAVE_UNSETENV guard (fork bug, working copy only)"
-# The HAVE_SETENV-less fallback path calls unsetenv() unconditionally, with no
-# #if defined(HAVE_UNSETENV) guard -- unlike every other HAVE_* use in this
-# file. configure correctly detects unsetenv as unavailable on this target;
-# skipping the call is safe because the following putenv("name=value") call
-# replaces an existing entry per POSIX semantics anyway.
-sed -i \
-  -e 's/^            unsetenv(name);$/#if defined(HAVE_UNSETENV)\n            unsetenv(name);\n#endif/' \
-  "${WORK_SRC}/src/stdlib/SDL_getenv.c"
+# NOTE: this script used to `sed -i` two IRIX-specific fixes into the working
+# copy at this point -- the signal()/sa_handler prototype cast in SDL_quit.c and
+# the missing HAVE_UNSETENV guard in SDL_getenv.c. Both now live in the
+# submodule as commits C1 and C2.
+#
+# That move was not cosmetic. sed exits 0 when its pattern matches nothing, so
+# `set -e` above never noticed a failed patch; the getenv one was anchored with
+# ^ and $ and depended on exactly twelve spaces of indentation. Any upstream
+# reformatting would have silently dropped the fix, and the build would have
+# gone on to fail somewhere that named neither the file nor the reason. In the
+# submodule the same drift shows up as a rebase conflict instead.
 
 cd "${WORK_SRC}"
 
