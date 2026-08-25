@@ -1196,6 +1196,65 @@ links against (`-lX11 -lXext -laudio -ldmedia -lpthread -lm -lsocket -lnsl`) —
 fully static binary is therefore not achievable from this sysroot regardless of
 Makefile flags. See PORTING.md §0 for the verified `ls`/`nm` evidence.
 
+## Optimisation flags: why there is no LTO
+
+**`-flto` is not available in this toolchain, and it is not a decision anyone
+made here.** Verified rather than assumed:
+
+```
+$ mips-sgi-irix6n32-gcc --version
+mips-sgi-irix6n32-gcc (GCC) 15.2.0        # and: --disable-lto
+$ mips-sgi-irix6n32-gcc -mabi=n32 -flto -c a.c
+cc1: error: LTO support has not been enabled in this configuration
+```
+
+There is no `lto1` backend and no `liblto_plugin.so` under `libexec/`. So the
+first blocker is that GCC itself was configured without it.
+
+**The second blocker is the one that matters, because it cannot be fixed by
+rebuilding GCC.** The linker is:
+
+```
+$ mips-sgi-irix6n32-ld --version
+GNU ld (GNU Binutils) 2.20.1.20100303     # 2010
+$ mips-sgi-irix6n32-ld --help | grep -c plugin   # 0
+$ mips-sgi-irix6n32-ar --help | grep -c plugin   # 0
+```
+
+**2.20.1 is the last binutils that supports IRIX targets** — later releases
+dropped them, so upgrading is not an option, and plugin-based LTO needs `ld`,
+`ar` *and* `ranlib` able to call back into the compiler for the IR. What remains
+is GCC's non-plugin path through `collect2`/`lto-wrapper`, which cannot see LTO
+objects inside static archives — and `libSDL2.a` and `libSDL2_net.a` are exactly
+that. It would therefore cover the ~50 game objects and nothing across the SDL
+boundary.
+
+**And the expected payoff is small, for reasons this project has already
+measured.** Where the time actually goes:
+
+- `nn_32` was 44% of sampled gameplay instructions — and it is reached through a
+  function pointer in the `scalers[]` table, which cross-TU inlining does not
+  see. It is also already hand-rewritten, and the measurement that followed is
+  the important part: halving its instruction count bought +11%, because the
+  cost is **bytes moved, not instructions executed**. Two independent changes
+  both landed on exactly +11%.
+- OPL2 synthesis in `opl.c` is self-contained and already at `-O2`.
+- The present path is a memcpy-shaped problem, which is why removing a copy
+  (`direct_surface_target()`) was worth far more than any instruction-level work.
+
+LTO is an instruction-level optimisation. The evidence here says that is not the
+lever.
+
+### What *is* available, if this comes up again
+
+Neither is enabled; both are one-line experiments, and neither has been measured.
+
+| lever | note |
+| --- | --- |
+| `-O3` | works, untested. Cheapest A/B available. |
+| `-march`/`-mtune` | **the Makefile passes neither.** The n32 ABI forces the default up to MIPS III — confirmed in the ELF header: `Flags: 0x20000027, ..., abi2, mips3`. An O2's R5000/R10000 is MIPS IV, and `-march=mips4` is accepted. But that binary will not run on an R4400 Indy, which is this port's stated target, so it would have to be an opt-in knob and never a default. |
+| PGO (`-fprofile-generate` / `-fprofile-use`) | independent of LTO and would work — at the cost of running instrumented on the target and carrying `.gcda` files back. |
+
 ## Debugging with GDB (via iris's GDB stub) in VS Code
 
 `iris` includes a built-in GDB Remote Serial Protocol stub (`iris/src/gdb_stub.rs`,
