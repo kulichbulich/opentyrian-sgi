@@ -34,12 +34,21 @@ QUIET=0
 
 usage() {
 	cat <<'EOF'
-usage: check-target-symbols.sh [-b BINARY] [-q] <libdir> [libdir...]
+usage: check-target-symbols.sh [-b BINARY] [-q] [libdir...]
 
-Reports every symbol BINARY needs that the given libraries do not provide.
-Those are the symbols that will kill it at run time with
+Finds the symbols that will kill BINARY at run time with
 
     rld: Fatal Error: attempted access to unresolvable symbol
+
+Two modes:
+
+  no libdir given   Intersect what the binary needs with every function SGI's
+                    own headers mark `#pragma optional`, i.e. declare may be
+                    absent from an older runtime. Needs nothing but the
+                    sysroot. Catches the known cases; not exhaustive.
+
+  libdir given      Compare against the target machine's actual libraries.
+                    Exhaustive, and needs a one-time copy off that machine.
 
 options:
   -b BINARY   what to check (default: opentyrian2000.bin beside this repo)
@@ -86,15 +95,6 @@ command -v "$READELF" >/dev/null 2>&1 || READELF="$(command -v mips-sgi-irix6n32
 [ -n "$BINARY" ] || BINARY="${HERE}/opentyrian2000.bin"
 [ -f "$BINARY" ] || { echo "ERROR: no such binary: $BINARY" >&2; exit 1; }
 
-if [ $# -eq 0 ]; then
-	echo "ERROR: give at least one directory holding the TARGET machine's libraries." >&2
-	echo "       Checking against the build sysroot would prove nothing -- the" >&2
-	echo "       sysroot is exactly the view that is wrong when this bug bites." >&2
-	echo >&2
-	usage >&2
-	exit 2
-fi
-
 # Symbols the binary must find. rld only dies on *strong* undefined references;
 # WEAK ones (__register_frame_info, _ITM_registerTMCloneTable and friends, which
 # gcc emits unconditionally) resolve to zero and are checked before use, so
@@ -104,6 +104,71 @@ fi
 	sort -u > /tmp/cts-undef.$$
 trap 'rm -f /tmp/cts-*.$$' EXIT INT TERM
 
+n_undef=$(wc -l < /tmp/cts-undef.$$)
+
+# --- mode 1: no target libraries given -------------------------------------
+# The `#pragma optional` audit, which needs nothing but the sysroot's headers.
+#
+# SGI annotates every function that may be absent from an older runtime with
+# `#pragma optional <name>`. MIPSpro turns that into a weak reference the caller
+# can test; GCC does not implement the pragma at all, so it emits an ordinary
+# strong reference and the process dies at the first call. Intersecting that set
+# with what the binary actually needs is therefore a direct, host-only list of
+# everything at risk -- and it is not a heuristic: it is SGI's own statement
+# about its own libc.
+#
+# Calibrated against reality: on the O2 that produced Bug #11, this test named
+# strlcpy, strlcat, round and roundf, and all four turned out to be genuinely
+# missing. It equally cleared trunc, truncf, strtoll, strtoull and the whole
+# single-precision math family, none of which are marked optional.
+if [ $# -eq 0 ]; then
+	INCDIR="${SYSROOT:-}/include"
+	[ -d "$INCDIR" ] || INCDIR="${TOOL:-}/sysroot/usr/include"
+	[ -d "$INCDIR" ] || {
+		echo "ERROR: cannot find the sysroot headers (set SYSROOT= or TOOL=)." >&2
+		echo "       Pass target library directories instead for the full check." >&2
+		exit 1
+	}
+
+	grep -rhE "^[[:space:]]*#[[:space:]]*pragma[[:space:]]+optional[[:space:]]" "$INCDIR" 2>/dev/null |
+		awk '{print $NF}' | tr -d '()' | sort -u > /tmp/cts-optional.$$
+	comm -12 /tmp/cts-undef.$$ /tmp/cts-optional.$$ > /tmp/cts-risky.$$
+	n_risky=$(wc -l < /tmp/cts-risky.$$)
+	n_opt=$(wc -l < /tmp/cts-optional.$$)
+
+	if [ "$QUIET" -ne 1 ]; then
+		echo "binary:   $BINARY"
+		echo "mode:     '#pragma optional' audit against $INCDIR"
+		echo "          ($n_opt optional symbols declared, $n_undef needed by the binary)"
+	fi
+
+	if [ "$n_risky" -gt 0 ]; then
+		echo
+		echo "AT RISK ON AN OLDER IRIX 6.5 ($n_risky):"
+		sed 's/^/  /' /tmp/cts-risky.$$
+		echo
+		echo "SGI's own headers mark these as possibly absent at run time. GCC"
+		echo "ignores '#pragma optional', so each is a strong reference that ends"
+		echo "the process at its first call:"
+		echo "  rld: Fatal Error: attempted access to unresolvable symbol"
+		echo
+		echo "Fix per source: SDL -> ac_cv_func_<name>=no in build-sdl2.sh;"
+		echo "game code -> a shim in compat/, as compat/sgi_libc.c does for round."
+		echo "Find the source with:"
+		echo "  nm build/obj/*.o | grep -B99 '<name>'   # and the same for libSDL2.a"
+		exit 1
+	fi
+
+	[ "$QUIET" -eq 1 ] || {
+		echo
+		echo "OK: nothing the binary needs is marked '#pragma optional'."
+		echo "    This covers only what SGI documents as optional. For the whole"
+		echo "    truth, pass directories holding the target machine's libraries."
+	}
+	exit 0
+fi
+
+# --- mode 2: compare against the target's actual libraries ------------------
 needed="$("$READELF" -dW "$BINARY" 2>/dev/null | sed -n 's/.*Shared library: \[\(.*\)\].*/\1/p')"
 
 : > /tmp/cts-provided.$$
@@ -132,7 +197,6 @@ sort -u /tmp/cts-provided.$$ -o /tmp/cts-provided.$$
 
 comm -23 /tmp/cts-undef.$$ /tmp/cts-provided.$$ > /tmp/cts-missing.$$
 
-n_undef=$(wc -l < /tmp/cts-undef.$$)
 n_prov=$(wc -l < /tmp/cts-provided.$$)
 n_missing=$(wc -l < /tmp/cts-missing.$$)
 

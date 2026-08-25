@@ -402,35 +402,104 @@ patch, in SDL or the game.
 
 Verify with `nm -u opentyrian2000.bin | grep strl` — nothing.
 
-**The general problem is not fixed by fixing these two.** Any other symbol that
-exists in the sysroot but not on the target behaves identically, and the
-candidates cannot be identified from the build host: the sysroot's headers
-declare all of them, so "declared or not" does not discriminate — the headers
-are as new as the libc beside them. What discriminates is the target's own
-libraries, which is what `tools/check-target-symbols.sh` compares against:
+Fixing those two only moved the crash: the next run died the same way on
+`roundf`. Which raised the real question — **how many more are there, and can
+they be found without crashing into each one?**
+
+#### The discriminator: `#pragma optional`
+
+Two guesses were tried and both were wrong, which is worth recording because
+they are the obvious ones:
+
+- *"Is it declared in the sysroot's headers?"* — no. `strlcpy` is declared
+  perfectly well in `internal/string_core.h`. The headers are as new as the
+  libc beside them.
+- *"Is it in `math62.h`, the IRIX 6.2-era API?"* — closer, and it does separate
+  `roundf` (absent) from `sinf`/`cosf`/`floorf`/`sqrtf` (present). But it only
+  covers `math.h`, and it is an inference rather than a statement.
+
+The actual answer was sitting in the headers all along. SGI marks every function
+that may be missing from an older runtime with its own pragma:
+
+```c
+/* Copying and concatenation functions from OpenBSD */
+extern size_t strlcat(char *, const char *, size_t);
+extern size_t strlcpy(char *, const char *, size_t);
+#if !defined(_SGI_COMPILING_LIBC)
+#pragma optional strlcat
+#pragma optional strlcpy
+#endif
+```
+
+and, in `internal/math_core.h`:
+
+```c
+#if defined(__c99)
+extern double round(double);
+extern float  roundf(float);
+#pragma optional round
+#pragma optional roundf
+```
+
+`#pragma optional` makes **MIPSpro** emit a *weak* reference, which a program can
+test before calling. **GCC does not implement the pragma**, so it emits an
+ordinary strong reference and `rld` kills the process instead. That mismatch is
+the whole bug, and it means the candidate set is not a guess at all — it is
+SGI's own statement about its own libc.
+
+Intersecting the binary's strong-undefined symbols with every `#pragma optional`
+name in the sysroot (548 of them) gave exactly five: `strlcpy`, `strlcat`,
+`round`, `roundf`, `vsscanf`. **Four of those five were the confirmed crashes,
+in order.** It equally *cleared* `trunc`, `truncf`, `strtoll`, `strtoull` and the
+entire single-precision math family, none of which are marked optional — so they
+were left alone, rather than swapping in SDL's hand-rolled parsers for functions
+that are not the problem.
+
+`tools/check-target-symbols.sh` with no arguments performs that intersection;
+nothing but the sysroot is required.
+
+#### Fixes
+
+| symbol | source | fix |
+| --- | --- | --- |
+| `strlcpy`, `strlcat` | `SDL_string.o` | `ac_cv_func_…=no`; SDL's fallbacks |
+| `vsscanf` | `SDL_string.o` | `ac_cv_func_vsscanf=no`; not yet hit, but only because nothing had called it |
+| `round`, `roundf` | game code, 58 call sites in 6 files | `compat/sgi_libc.c` + a function-like macro in `compat/sgi_compat.h` |
+
+The shim is not a wrapper — there is nothing to wrap — so it is a real
+implementation, and it depends on `floor()` alone (in `math62.h`, not optional).
+Getting it exactly right needed one non-obvious detail:
+
+```c
+a = (x < 0.0) ? -x : x;
+t = floor(a + 0.5);
+if (t - 0.5 > a) {        /* NOT: if (t - a > 0.5) */
+    t -= 1.0;
+}
+return (x < 0.0) ? -t : t;
+```
+
+`floor(x + 0.5)` is wrong for the largest double below 0.5, where the addition
+rounds up to 1.0. The correction must compare `x` against the midpoint. Written
+the other way round — `t - a > 0.5`, which reads as the same statement — it
+fails on precisely that input: `1.0 - 0.49999999999999994` is half an ulp above
+0.5 and rounds back to exactly 0.5, so the test never fires. Both forms were
+compiled natively and compared against glibc over several million values plus
+the special cases; the tempting form reports two mismatches, this one none.
+Working on the magnitude is what keeps `round(-0.4999…)` at `-0.0`.
+
+#### The exhaustive check
+
+`#pragma optional` covers what SGI documents as optional. For everything else,
+compare against the target's own libraries — a one-time copy off the machine:
 
 ```sh
 tools/check-target-symbols.sh /path/to/libs-copied-off-the-O2
 ```
 
-It reads the binary's DT_NEEDED list and its strong-undefined symbols (skipping
-weak ones, as `rld` does) and reports everything the given libraries do not
-provide. Run once per target machine; the answer only changes when IRIX is
-patched.
-
-Known remaining candidates of the same class, should another crash appear —
-each has a one-line fix already understood:
-
-| symbol | comes from | fix if missing |
-| --- | --- | --- |
-| `roundf` | game code (6 files) | a `compat/` shim + macro, as with `snprintf` |
-| `trunc`, `truncf` | `SDL_stdlib.o` | `ac_cv_func_trunc=no`, `ac_cv_func_truncf=no` |
-| `strtoll`, `strtoull` | `SDL_string.o` | `ac_cv_func_strtoll=no`, `ac_cv_func_strtoull=no` |
-
-They were deliberately **not** pre-emptively disabled: there is no evidence they
-are missing, SDL's `strtoll` fallback is a hand-rolled parser rather than an
-equivalent, and guessing is what produced this bug in the first place. Measure
-with the checker instead.
+That mode reads DT_NEEDED and reports every strong-undefined symbol the given
+libraries do not provide. Run once per target machine; the answer changes only
+when IRIX is patched.
 
 ---
 

@@ -144,6 +144,12 @@ OBJS  = $(patsubst $(GAME_SRC)/%.c,$(OBJDIR)/%.o,$(SRCS))
 # own externs.
 COMPAT_SRCS = $(PROJECT_ROOT)/compat/sgi_sdl_hooks.c
 
+# Replacements for libm functions the target may not have -- round/roundf, which
+# SGI's own headers mark `#pragma optional` and an older 6.5's libm does not
+# export. Unconditional: there is no knob, because a build without it is a build
+# that dies on the deployment machine. See compat/sgi_libc.c.
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_libc.c
+
 # The version banner is its own translation unit rather than another function in
 # sgi_sdl_hooks.c, so that a new commit -- which changes PORT_VERSION -- recompiles
 # one small file instead of the 450-line hooks TU.

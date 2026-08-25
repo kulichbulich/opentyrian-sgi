@@ -2,6 +2,20 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Working agreement
+
+**Do not `git commit` unless explicitly asked to.** Make the change, build it,
+verify it, report — and then stop and leave the working tree dirty. The reason
+is specific to this project rather than a general preference: a fix here is not
+finished when it compiles. It is finished when it has run on a real SGI, and
+that round trip belongs to the person with the machine. Bug #11 took three
+separate hardware runs to close, and each intermediate state built cleanly and
+looked correct.
+
+This applies to the SDL2 submodule too, where committing early is worse: the
+superproject records a pointer, so a commit there that the superproject does not
+follow is a fresh clone that silently builds without the fix.
+
 ## Project Overview
 
 This is a self-contained cross-compilation project that ports **OpenTyrian2000** (an
@@ -1241,29 +1255,47 @@ link-probed them successfully, IRIX's linker does not require undefined symbols
 in a dynamic executable to resolve, `rld` binds lazily — so it built clean,
 linked clean, ran clean under `iris`, and aborted at the first call on hardware.
 
-Fixed in `build-sdl2.sh` with `ac_cv_func_strlcpy=no ac_cv_func_strlcat=no`;
-SDL's own fallbacks are complete. Full story in PORTING.md Bug #11.
+Fixing that one moved the crash to `roundf`. All of them are now handled:
 
-**Do not try to reason about the rest from this machine.** The obvious test —
-"is it declared in the sysroot's headers?" — does *not* discriminate: the
-headers are as new as the libc next to them, and declare `strlcpy` perfectly
-well. Only the target's libraries answer it:
+| symbol | source | fix |
+| --- | --- | --- |
+| `strlcpy`, `strlcat` | `SDL_string.o` | `ac_cv_func_…=no` in `build-sdl2.sh` |
+| `vsscanf` | `SDL_string.o` | `ac_cv_func_vsscanf=no` — not hit yet, nothing had called it |
+| `round`, `roundf` | game code, 58 call sites | `compat/sgi_libc.c` + macro in `compat/sgi_compat.h` |
+
+### How the candidates were found: `#pragma optional`
+
+**This is the test to use; the obvious ones are wrong.** "Is it declared in the
+sysroot's headers?" does not discriminate — `strlcpy` is declared perfectly
+well, because the headers are as new as the libc beside them.
+
+SGI marks every function that may be absent from an older runtime with
+`#pragma optional` in its own headers (`internal/string_core.h`,
+`internal/math_core.h`, …). MIPSpro turns that into a **weak** reference a
+program can test; **GCC does not implement the pragma**, so it emits a strong
+one and `rld` aborts instead. The candidate set is therefore not a heuristic —
+it is SGI's own statement about its own libc.
+
+Intersecting the binary's strong-undefined symbols with all 548 `#pragma
+optional` names gave exactly five, **four of which were the confirmed crashes**.
+It cleared `trunc`, `truncf`, `strtoll`, `strtoull` and the whole `*f` math
+family, which are base API — so they were left alone rather than replaced with
+SDL's hand-rolled parsers for no reason.
 
 ```sh
-tools/check-target-symbols.sh /path/to/libs-copied-off-the-machine
+tools/check-target-symbols.sh              # the intersection; needs only the sysroot
+tools/check-target-symbols.sh /path/to/target-libs   # exhaustive, needs a copy off the machine
 ```
 
-It reads DT_NEEDED plus every **strong** undefined symbol (weak ones —
-`__register_frame_info`, `_ITM_*` — are skipped, which is what `rld` does too)
-and lists what the given libraries do not provide. It refuses to run against the
-sysroot, because that view is exactly what is wrong when this bites. `-h` prints
-the `cp` line to run on the IRIX box. One run per target machine.
+The second mode reads DT_NEEDED plus every **strong** undefined symbol (weak
+ones — `__register_frame_info`, `_ITM_*` — are skipped, which is what `rld` does
+too) and lists what the given libraries do not provide. `-h` prints the `cp`
+line to run on the IRIX box. **Run the first mode after any SDL rebuild or new
+libc call**: it is a two-second host-side check for a bug class that otherwise
+only appears on hardware, minutes into a session.
 
-Remaining candidates if it happens again, with the fix for each already worked
-out: `roundf` (game code — needs a `compat/` shim), `trunc`/`truncf`
-(`SDL_stdlib.o`) and `strtoll`/`strtoull` (`SDL_string.o`, both
-`ac_cv_func_…=no`). They are deliberately not disabled pre-emptively — there is
-no evidence they are missing, and guessing is what caused this.
+Anything added to `compat/sgi_libc.c` must itself avoid optional symbols, or it
+just moves the crash. `sgi_round()` depends on `floor()` alone.
 
 Closed:
 

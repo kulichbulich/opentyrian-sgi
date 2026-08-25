@@ -103,10 +103,25 @@ echo "==> Configuring SDL2 for ${HOST_TRIPLET} (in-tree)"
 #     intend to support, whatever the sysroot happens to offer. SDL's own
 #     fallbacks (SDL_string.c:616, :682) are complete and byte-for-byte
 #     equivalent. See tools/check-target-symbols.sh for finding the rest.
+#
+#   ac_cv_func_vsscanf=no
+#     Same class as strlcpy, found by the test that class finally admits to: SGI
+#     marks functions that may be missing from an older runtime with
+#     `#pragma optional` in its headers, MIPSpro turns that into a weak
+#     reference, and GCC -- which ignores the pragma -- emits a strong one that
+#     rld kills the process over. Intersecting the binary's undefined symbols
+#     with every `#pragma optional` name in the sysroot named strlcpy, strlcat,
+#     round and roundf, all four of which were real, plus vsscanf, which has not
+#     been hit yet only because nothing has called it. trunc, truncf, strtoll,
+#     strtoull and the whole *f math family are NOT marked optional and are left
+#     alone -- they are base API, and swapping SDL's hand-rolled parsers in for
+#     them would be a behaviour change bought with nothing.
+#     Re-run the intersection after any SDL change: tools/check-target-symbols.sh
 env \
   ac_cv_c_bigendian=yes \
   ac_cv_func_strlcpy=no \
   ac_cv_func_strlcat=no \
+  ac_cv_func_vsscanf=no \
   ac_cv_func_copysignf=no \
   ac_cv_func_scalbn=no \
   ac_cv_func_scalbnf=no \

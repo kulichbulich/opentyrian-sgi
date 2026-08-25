@@ -18,9 +18,30 @@
 extern int snprintf(char *str, size_t size, const char *format, ...);
 extern int vsnprintf(char *str, size_t size, const char *format, va_list ap);
 
-/* math.h: no declaration at all for round/roundf (game uses roundf). */
-extern double round(double x);
-extern float roundf(float x);
+/*
+ * math.h: no declaration at all for round/roundf under this build's feature-test
+ * macros -- and, worse, no guarantee the target has them either.
+ *
+ * Both carry `#pragma optional` in the sysroot's internal/math_core.h, which is
+ * how SGI marks a function that may be absent from the runtime libm of an older
+ * IRIX 6.5. MIPSpro turns that into a weak reference; GCC ignores the pragma and
+ * emits a strong one, so the program aborts at the first call with
+ *
+ *     rld: Fatal Error: attempted access to unresolvable symbol
+ *          in ./opentyrian2000.bin: roundf
+ *
+ * That happened on a real O2 (PORTING.md Bug #11). Redirect both to our own
+ * implementations in compat/sgi_libc.c, which use only floor()/ceil().
+ *
+ * Function-like on purpose, as with the nn_32 redirect: the game calls round and
+ * roundf 58 times and never takes their address, so a macro reaches every use
+ * without touching opentyrian2000-master/src. sgi_libc.c is compiled without
+ * this header, so the definitions there are not rewritten into themselves.
+ */
+extern double sgi_round(double x);
+extern float sgi_roundf(float x);
+#define round(x)  sgi_round(x)
+#define roundf(x) sgi_roundf(x)
 
 /*
  * Per-user config/save directory -> the directory the game was started from.
