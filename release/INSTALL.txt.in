@@ -36,14 +36,24 @@ Installing
 
 Copy everything into one directory on the SGI and run it from there. The game
 reads and writes its configuration and saved games in the directory it is
-started from, so it needs to be somewhere writable -- do not run it off a
-read-only NFS mount.
+started from, so it needs to be somewhere writable -- do not run it off a CD or
+a read-only NFS mount.
 
     mkdir -p @TYRIAN_DIR@
     cp opentyrian2000.bin opentyrian.cfg data/* @TYRIAN_DIR@/
     cd @TYRIAN_DIR@
     chmod +x opentyrian2000.bin
     ./opentyrian2000.bin
+
+If this came on a CD, mount it explicitly rather than waiting for mediad:
+
+    mkdir -p /CDROM
+    mount -t iso9660 /dev/rdsk/dks0d4vol /CDROM
+    cd /CDROM
+
+and copy from there. The disc is ISO9660 with Rock Ridge, so the filenames
+arrive intact; if they look like OPENTYR.BIN;1 instead, the Rock Ridge
+extensions are not being read and you will need the chmod above.
 
 If you took the -nodata archive, put the Tyrian 2000 data files in that same
 directory. It must be the Tyrian 2000 set, not Tyrian 2.1: the 2.1 files have 29

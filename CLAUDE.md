@@ -168,6 +168,8 @@ config/                    # ready-made opentyrian.cfg variants for video perf t
 tools/iris-sample.sh       # samples the guest's instruction traceback from a running
                             # iris (freezes the guest per sample -- see "Profiling")
 tools/iris-report.py       # turns those dumps into a symbol-attributed PC histogram
+tools/mkiso-irix.sh        # any release zip -> ISO9660+Rock Ridge CD image for IRIX
+                            # (standalone; not called by `make release`)
 opentyrian2000-master/src/ # game source (self-contained copy; standard SDL2 code path)
 data/tyrian2000/           # host-side copy of the freeware Tyrian 2000 data files
                             # (79 files; NOT the Tyrian 2.1 set -- see below)
@@ -345,6 +347,52 @@ That last check matters more than it looks: a binary built from an uncommitted
 submodule state cannot be rebuilt by anyone, including you next month.
 `ALLOW_DIRTY=1` skips all of them for a dry run — the version then carries git's
 own `-dirty` suffix, so a test archive can never be mistaken for a real one.
+
+### `tools/mkiso-irix.sh` — a zip into a CD the Indy will mount
+
+```sh
+tools/mkiso-irix.sh release/opentyrian2000_v0.2.zip      # -> release/…v0.2.iso
+```
+
+Deliberately **not** wired into `make release`: it takes any zip, and a disc
+image is a different deliverable with a different lifetime from the archive it
+came from. `-o` picks the output, `-V` the volume ID, `-J` adds a Joliet tree,
+`-d` keeps the archive's top-level directory, `-f` overwrites, `-k` leaves the
+staging tree behind. `MKISOFS=` overrides the backend (tried in order:
+`xorrisofs`, `genisoimage`, `mkisofs`; verified working with the first two).
+
+Four decisions in it, all about the target rather than the format:
+
+- **Pure ISO9660, never hybrid.** `iris/HELP.md` records hybrid discs (Hot Mix
+  19 and the like) failing to automount on this setup — mediad and the kernel
+  disagree about the device block size — while pure ISO9660 mounts fine. So no
+  HFS, no EFS partition, no boot record. Joliet is offered because IRIX ignores
+  it outright, but it is off by default for the same reason: fewer structures,
+  fewer things for mediad to trip over.
+- **`-r`, not `-R`.** Rationalised Rock Ridge zeroes uid/gid, clears the write
+  bits (it is a CD) and spreads any single execute bit to all three — so
+  `opentyrian2000.bin` arrives as `-r-xr-xr-x` whatever the umask was when the
+  zip was packed. Without Rock Ridge at all, IRIX still mounts the disc, but
+  with uppercase mangled names and nothing executable.
+- **`-iso-level 2`**, so the fallback ISO9660 tree allows 31-character names
+  instead of 8.3 — `OPENTYRIAN2000.BIN` rather than a hash, for anything that
+  cannot read Rock Ridge.
+- **The single top-level directory is hoisted to the root.** A disc is already
+  that container; keeping it would bury the game one level deeper for nothing.
+
+It verifies rather than trusting exit 0: `isoinfo -d` must report a Rock Ridge
+signature, and the entry count walked through `isoinfo -f -R` must match what
+was staged. It warns (without refusing) about names over 31 characters and
+directories nested past ISO9660's eight levels, both of which are fine over Rock
+Ridge and degrade badly without it.
+
+Checks worth repeating by hand if a disc misbehaves — the second one proved the
+binary survives the round trip byte-for-byte:
+
+```sh
+isoinfo -l -R -i out.iso | grep opentyrian2000.bin   # expect -r-xr-xr-x, uid/gid 0
+isoinfo -i out.iso -R -x /opentyrian2000.bin | md5sum
+```
 
 ### `make debug`
 

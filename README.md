@@ -122,6 +122,25 @@ does not match the recorded pointer — a release nobody can rebuild is worse th
 no release. `ALLOW_DIRTY=1` overrides for a dry run, and the resulting version
 carries git's `-dirty` suffix so the archive cannot be mistaken for a real one.
 
+### CD images
+
+Either archive can be turned into a disc an SGI will mount:
+
+```sh
+tools/mkiso-irix.sh release/opentyrian2000_v0.2.zip     # -> release/…v0.2.iso
+```
+
+Pure ISO9660 with Rock Ridge and nothing else — the extensions are what give
+IRIX the real filenames and the execute bit, and a *hybrid* image is the one
+thing known to break here (`iris/HELP.md` records hybrid discs failing to
+automount while pure ISO9660 works). `-J` adds a Joliet tree for Windows if you
+want it; IRIX ignores it. The archive's single top-level directory is hoisted to
+the root of the disc, since the disc is already that container — `-d` keeps it.
+
+Feed the result to the emulator's CD drive with `iris --cdrom4 <file>`, or press
+Ctrl+F12 in a running one. The script prints the IRIX mount commands when it
+finishes.
+
 ## Layout
 
 ```
@@ -132,7 +151,7 @@ compat/                   IRIX shims, force-included into the game via -include
 opentyrian2000-master/    vendored game source; NEVER patched
 config/                   ready-made opentyrian.cfg variants for perf testing
 data/tyrian2000/          freeware Tyrian 2000 data (79 files)
-tools/                    guest profiling helpers for iris
+tools/                    guest profiling helpers for iris, and mkiso-irix.sh
 release/                  INSTALL.txt template, and where the archives land
 doc/                      research notes
 lib/, build/              generated; both gitignored

@@ -16,7 +16,10 @@
 
 # `make release` output. release/ is a tracked directory -- INSTALL.txt.in lives
 # there -- but the archives it produces are build products and can be several MB.
+# The .iso is tools/mkiso-irix.sh's default output path for an archive that
+# lives here, and is larger still.
 /release/*.zip
+/release/*.iso
 
 # `make sdl-patches` output. Generated on demand from the submodule, never
 # committed: the submodule is the record, and a checked-in copy would go stale
