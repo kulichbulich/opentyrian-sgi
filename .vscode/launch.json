@@ -1,0 +1,24 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Attach to iris (opentyrian2000.bin, MIPS/IRIX)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/opentyrian2000.bin",
+            "miDebuggerPath": "/usr/bin/gdb-multiarch",
+            "miDebuggerServerAddress": "localhost:1234",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "stopAtConnect": true,
+            "setupCommands": [
+                { "description": "Select 64-bit MIPS target", "text": "set architecture mips:isa64", "ignoreFailures": false },
+                { "description": "IRIX/MIPS is big-endian; without this, register/memory values decode as byte-swapped garbage", "text": "set endian big", "ignoreFailures": false },
+                { "description": "Required for correct 64-bit register display", "text": "set mips abi n64", "ignoreFailures": false },
+                { "description": "Don't truncate 64-bit kernel addresses in breakpoints", "text": "set mips mask-address off", "ignoreFailures": false },
+                { "description": "Suppress noisy warnings when stepping without symbols", "text": "set heuristic-fence-post 0", "ignoreFailures": true },
+                { "description": "Enable pretty-printing for gdb", "text": "-enable-pretty-printing", "ignoreFailures": true }
+            ]
+        }
+    ]
+}

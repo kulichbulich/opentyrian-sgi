@@ -1,0 +1,1049 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+This is a self-contained cross-compilation project that ports **OpenTyrian2000** (an
+open-source recreation of the DOS shooter Tyrian 2000) to **SGI Indy / IRIX 6.5 (MIPS
+N32 ABI)**.
+
+**The deployment target is a real Indy; the `iris` emulator in the parent `SGI/`
+repo is a test platform.** That distinction decides several things below, most
+importantly that emulator frame rates are *not* predictive of hardware and that
+the 8-bit display path — exotic on the 24-bit test guest — is the native one on
+the machine this is actually for.
+
+Two companion documents, both worth reading before changing anything:
+[PORTING.md](PORTING.md) is the narrative (design rationale, every bug found and
+its fix, runtime risks) and [SDL-CHANGES.md](SDL-CHANGES.md) is the checklist of
+what was modified in the vendored `Library/sdl2-irix` and why — that tree has no
+`.git`, so a rebase silently reverts all of it. This file only summarises what is
+needed to act quickly. A third, [doc/scale_accel.md](doc/scale_accel.md), is a
+research note rather than a description of the build: what the Newport ASICs can
+and cannot do about scaled output, and the IRIS GL `rectzoom` path it points to.
+Read it before proposing anything about "hardware acceleration" on this target.
+
+The build is a **three-stage cross-compilation** run entirely on the Linux host using
+the `mips-sgi-irix6n32` toolchain from `SGI_GCC/` (sibling directory in the parent
+repo). Nothing here targets the host — every build artifact is a MIPS/IRIX binary
+meant to run inside the emulated (or real) Indy.
+
+## Build Commands
+
+Run from this directory (`Game/opentyrian-sgi/`):
+
+```sh
+./build-sdl2.sh        # Stage 1  -> lib/lib/libSDL2.a       (cross-built IRIX SDL2)
+./build-sdl2_net.sh    # Stage 1b -> lib/lib/libSDL2_net.a   (network multiplayer)
+make                   # Stage 2  -> opentyrian2000.bin      (the game, network enabled)
+make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
+make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
+```
+
+- `make WITH_NETWORK=0` — build single-player-only, skips the SDL2_net dependency
+  entirely (no need to run Stage 1b first).
+- `make TYRIAN_DIR=/some/irix/path` — override where the built binary looks for game
+  data at runtime (default `/usr/local/share/games/opentyrian2000`).
+- `make GAME_SRC=<path>` — point Stage 2 at a different game source tree (e.g. the
+  `-esp` variant's gameplay sources); see PORTING.md §5 for the caveats (must exclude
+  ESP-only/`_vita.c`/`macos-bundle.*` files).
+- `make CONFIG_IN_CWD=0` — restore stock `$XDG_CONFIG_HOME`/`$HOME` lookup for
+  `opentyrian.cfg`/`tyrian.cfg`/`tyrian.sav`. Default (`=1`) keeps them in the
+  directory the game is started from; see "Config and save file location" below.
+- `make VIDEO_INFO=0` — drop the startup graphics-mode report (see "Graphics mode
+  report" below).
+- `make NATIVE_TEX_FORMAT=0` — build the render texture as hardcoded RGB888 like
+  upstream, instead of the window's own format. Default (`=1`) avoids a per-pixel
+  channel swap on IRIX's BGR888 visual; see "Graphics mode report" below.
+- `make FPS_COUNTER=0` — leave out the frame rate counter. Default (`=2000`) is the
+  reporting interval in milliseconds; see "Measuring frame rate" below.
+- **8-bit palette output has no build switch** — it turns itself on at runtime
+  when the X display is indexed, which is the default on real Indy hardware, and
+  stays off on a 24-bit desktop. One binary covers both; see "8-bit palette
+  output" below. It needs the Bug #9/#10 fixes in `Library/sdl2-irix`, so rebuild
+  all three stages if coming from an older checkout.
+- `make FAST_NN_SCALER=0` — use `video_scale.c`'s stock `nn_32()` instead of the
+  MIPS-tuned replacement in `compat/sgi_video_scale.c`. Default (`=1`) hoists the
+  palette lookup out of the replication loop, pairs output pixels into 64-bit
+  stores, and writes both doubled rows in one pass; see "The replaced
+  nearest-neighbour scaler" below.
+- **Note that `build-sdl2.sh` wipes all of `lib/`, so Stage 1b
+  (`./build-sdl2_net.sh`) has to be re-run after it** or `make` fails its
+  `check-sdl2` test.
+- `make SKIP_REDUNDANT_CLEAR=0` — keep upstream's unconditional per-frame
+  `SDL_RenderClear()`. Default (`=1`) skips it when the picture already covers the
+  whole window, saving a `w*h*4` byte fill per frame.
+- `make AUDIO_RATE=44100` — restore upstream's audio rate. Default is `11025`
+  because OPL2 synthesis at 44.1 kHz starves everything else on an emulated Indy;
+  `AUDIO_RATE=0` only reports the negotiated spec without changing it. See "Audio
+  rate and the frozen-picture livelock" below.
+- `make deploy` — builds, then stages everything the Indy needs onto the host side
+  of the NFS share. Overridable variables:
+  `DEPLOY_TARGET_DIR` (default `build/deploy/`), `DEPLOY_GUEST_DIR` (that
+  same directory as IRIX sees it, default `/shared/<basename>`, used only for the
+  instructions printed at the end), `DEPLOY_DATA_DIR` (default `data/tyrian2000`),
+  `DEPLOY_CFG` (default `config/opentyrian-B-2x-center.cfg`; see the config table
+  below for what each one costs). It refuses to deploy a Tyrian 2.1 data set or a
+  non-big-endian binary.
+- `make clean` — removes `build/obj/`, `opentyrian2000.bin`, `opentyrian2000.lst`.
+  Does **not** clean Stage 1/1b (`build/sdl2/`, `build/sdl2_net/`, `lib/`).
+- All three stage scripts/Makefile read their paths from
+  [`cross-env.sh`](cross-env.sh) — that is the single place to edit if the toolchain
+  or repo location moves.
+
+There is no test suite; correctness is verified by building cleanly (0
+warnings expected, per PORTING.md) and running the resulting binary inside the
+emulator (see "Deploying and running" below).
+
+## Architecture / Directory Layout
+
+Everything needed lives inside this directory — no sibling `Game/` directory is read
+from or written to at build time except as a one-time seed source for Stage 1/1b:
+
+```
+cross-env.sh              # toolchain + path config, sourced by every script/Makefile
+build-sdl2.sh              # Stage 1  -> cross-builds static libSDL2.a into lib/
+build-sdl2_net.sh          # Stage 1b -> vendors + cross-builds static libSDL2_net.a into lib/
+Makefile                   # Stage 2  -> compiles opentyrian2000-master/src against lib/
+compat/sgi_compat.h        # missing libc/libm prototypes (snprintf/vsnprintf/round/roundf)
+                            # + macros redirecting a handful of libc/SDL calls;
+                            # force-included into every game translation unit via -include
+compat/sgi_sdl_hooks.c     # the wrappers those macros point at (graphics-mode report,
+                            # native texture format, redundant-clear skip, FPS counter,
+                            # audio rate cap) -- a real TU, built by its own Makefile
+                            # rule *without* the -include above
+compat/sgi_video_scale.c   # MIPS-tuned replacement for video_scale.c's nn_32()
+                            # (see FAST_NN_SCALER); another real TU, same rule
+compat/sgi_hooks.h         # shared between the two compat TUs only (not the game):
+                            # sgi_palette_direct_active(), which the scaler and the
+                            # SDL hooks must agree on -- the 8/32-bit decision.
+SDL-CHANGES.md             # every change made to Library/sdl2-irix, why, and how to
+                            # check it survived a rebase (that tree has no .git)
+doc/scale_accel.md         # research note (nothing implemented): audit of the Newport
+                            # ASIC datasheets for a hardware zoom, why there isn't one,
+                            # and the IRIS GL rectzoom path that is the real lever
+config/                    # ready-made opentyrian.cfg variants for video perf testing
+tools/iris-sample.sh       # samples the guest's instruction traceback from a running
+                            # iris (freezes the guest per sample -- see "Profiling")
+tools/iris-report.py       # turns those dumps into a symbol-attributed PC histogram
+opentyrian2000-master/src/ # game source (self-contained copy; standard SDL2 code path)
+data/tyrian2000/           # host-side copy of the freeware Tyrian 2000 data files
+                            # (79 files; NOT the Tyrian 2.1 set -- see below)
+lib/                       # (generated) Stage 1/1b install prefix: staged SDL2/SDL2_net
+                            # headers + static libs — what Stage 2 links against
+build/                     # (generated) all disposable intermediate trees:
+                            #   build/sdl2/src/   - in-tree SDL2 working copy (Stage 1)
+                            #   build/sdl2_net/   - vendored SDL2_net sources (Stage 1b)
+                            #   build/obj/        - game .o files (Stage 2)
+                            #   build/deploy/     - staged tree for the target
+                            #                       (Stage 3; survives `make clean`)
+opentyrian2000.bin          # final deliverable: IRIX N32 MIPS executable
+opentyrian2000.lst          # its objdump disassembly (for debugging)
+```
+
+**Rule of thumb:** `lib/` is what Stage 2 links against; `build/` is disposable
+working state for all three stages; nothing outside `compat/` and the top-level
+scripts/Makefile is meant to be hand-edited — `opentyrian2000-master/src/*.c` stays
+pristine (all IRIX-specific fixes are isolated into `compat/sgi_compat.h` or into
+disposable working copies under `build/`, never patched into the vendored sources
+directly).
+
+### Why things are shaped this way (condensed from PORTING.md §0)
+
+- **SDL2 provider**: cross-built from the IRIX-ported `Library/sdl2-irix` (sibling
+  repo, read-only source for Stage 1) — it already has X11 video + dmedia audio
+  backends for IRIX, no hand-written shim needed.
+- **OpenGL disabled**: GLEW isn't in the sysroot; the game renders via SDL's software
+  renderer instead. This is about *upstream's* GL renderer only — the sysroot does
+  ship `libGL.so`/`libGLcore.so` and IRIS GL (`libgl.so`), and the latter is a
+  live option for the blit path; see [doc/scale_accel.md](doc/scale_accel.md).
+- **Network**: `SDL2_net` is vendored from `opentyrian2000-master-esp`'s `SDL3_net`
+  sources (Stage 1b) — they implement the classic SDL_net 2.x API that
+  `network.c` actually calls; only the `#include <SDL3/SDL.h>` line needed rewriting.
+- **ABI**: `-mabi=n32`, big-endian MIPS. IRIX N32 libs live in `lib32`. Tyrian's data
+  files are little-endian — anything bypassing SDL's `SDL_SwapLE*` helpers when
+  reading raw game data would misbehave on this target (see "Known risks" below).
+- **`compat/sgi_compat.h`**: the sysroot's `stdio.h`/`math.h` don't declare
+  `snprintf`/`vsnprintf`/`round`/`roundf` even though the symbols exist in
+  `libc.so`/`libm.so`; the header is force-included (`-include`) rather than patching
+  the 11+ game source files that use them.
+
+Six real build bugs (autotools infra, header include-order shadowing a stale
+`SDL_config.h`, a K&R-style `signal()` prototype, a missing `HAVE_UNSETENV` guard,
+`AC_CHECK_FUNCS` false positives, and the missing libc prototypes above) were found
+and fixed while getting this to build; PORTING.md §0b has the full table with root
+causes and exact fixes — consult it before re-debugging any of these from scratch,
+especially if bumping the vendored SDL2 version.
+
+A seventh, **runtime** bug was found on first actual launch inside `iris`: IRIX's
+default X11 visual is 8-bit PseudoColor (confirmed via `xdpyinfo`), and
+`Library/sdl2-irix/src/video/x11/SDL_x11modes.c`'s `X11_GetPixelFormatFromVisualInfo`
+returned the wrong enum (`SDL_PIXELTYPE_INDEX8` instead of `SDL_PIXELFORMAT_INDEX8`)
+for that case, which surfaced several layers up as SDL's generic
+`Couldn't find matching render driver` renderer error. Fixed directly in the
+vendored tree (see PORTING.md "Bug #7") since it's a generic X11-backend bug, not
+IRIX/N32-specific — **rebuild all three stages** after touching that file.
+
+## Deploying and running
+
+**Current emulator: `iris`** (a Rust SGI Indy emulator — replaced the older
+MAME-based setup PORTING.md §4 describes; that section is now historical).
+It runs from **`SGI/iris_kulich/`** — the fork, which is now both the build tree
+and the emulator's data home. `SGI/iris/` is the retired checkout; nothing reads
+from it any more.
+Deployment is two steps, deliberately split:
+
+```sh
+make deploy       # stage  -> build/deploy/{opentyrian2000.bin,opentyrian.cfg,config/,data/}
+make sgi_deploy   # push   -> $(SGI_DEPLOY_DIR), the iris NFS share (implies `deploy`)
+```
+
+**`make deploy` stages inside this project**, not into the emulator's machine
+directory: the emulator is only one way to reach a target, the real Indy being the
+other, so staging must not depend on the emulator being set up at all. `make
+clean` deliberately leaves `build/deploy/` alone — it is what the guest is
+currently running from.
+
+**`make sgi_deploy` is the emulator-specific half.** It copies that tree into
+`SGI_DEPLOY_DIR` (default
+`…/SGI_Emu/sgi_irix_machine/host_shared/opentyrian`) and prints the matching
+in-guest paths. It *copies*, it does not mirror: anything else already in that
+directory is left alone and merely reported, since it is not the Makefile's to
+delete.
+
+The alternative, if the extra step is not wanted, is to point iris's own NFS
+export at this project's `build/` and use `make deploy` only:
+
+```toml
+[nfs]
+shared_dir = "/media/kulich/data/Emulation/SGI/Game/opentyrian-sgi/build"
+```
+
+which makes the staged tree `/shared/deploy` in the guest, matching
+`DEPLOY_GUEST_DIR`. Changing `shared_dir` needs an emulator restart.
+
+Then inside IRIX (gateway defaults to `192.168.0.1`; see `iris/HELP.md` "NFS file
+sharing" if `nat_subnet` was changed) — paths below are for the `sgi_deploy`
+route; `make deploy`/`make sgi_deploy` each print the ones that apply to it:
+
+```sh
+mkdir -p /shared
+mount 192.168.0.1:/ /shared
+mkdir -p /usr/local/share/games/opentyrian2000
+cp /shared/opentyrian/opentyrian2000.bin /shared/opentyrian/opentyrian.cfg \
+   /shared/opentyrian/data/* /usr/local/share/games/opentyrian2000/
+cd /usr/local/share/games/opentyrian2000
+chmod +x opentyrian2000.bin
+./opentyrian2000.bin
+```
+
+Copy into `TYRIAN_DIR` rather than running straight off the NFS mount — the game
+does read/write in that directory (config, saves).
+
+If IRIX reports `cannot execute binary file`, the copied file is not a valid
+IRIX/MIPS binary (wrong arch, truncated, or a stale copy) — rebuild with `make`
+and sanity-check before redeploying:
+
+```sh
+$TOOL/bin/mips-sgi-irix6n32-readelf -h opentyrian2000.bin   # expect: ELF32, big-endian, MIPS R3000, EXEC
+```
+
+## Config and save file location
+
+By default this build reads and writes `opentyrian.cfg`, `tyrian.cfg`, `tyrian.sav`
+and demo recordings in **the directory the game was started from** — not in
+`$HOME/.config/opentyrian2000`. Upstream's `get_user_directory()`
+(`config.c`) derives that path from `$XDG_CONFIG_HOME`, then `$HOME`, and only falls
+back to `"."` when neither is set; `compat/sgi_compat.h` hides those two variables
+from `getenv()` (guarded by `-DSGI_CONFIG_IN_CWD`, set by the Makefile's
+`CONFIG_IN_CWD ?= 1`) so the `"."` branch is always taken. That keeps
+`opentyrian2000-master/src` pristine, and avoids the silent failure the stock path
+has on IRIX: `config.c` only `mkdir()`s the *last* path component, so with a
+nonexistent `$HOME/.config` nothing could ever be saved. Build with
+`make CONFIG_IN_CWD=0` for stock behaviour. Verify it took effect with
+`mips-sgi-irix6n32-objdump -d build/obj/config.o` — `get_user_directory` should
+contain no `getenv` call at all (gcc folds it to a store of `'.'`).
+
+`config/` holds four ready-made `opentyrian.cfg` variants for measuring the
+software-render cost (copy one next to the binary, as `opentyrian.cfg`, or point
+`make deploy DEPLOY_CFG=` at it):
+
+| file | scaler | window | 32bpp, `iris` | 32bpp, `iris_jit` | **8bpp, `iris_jit`** |
+| --- | --- | --- | --- | --- | --- |
+| `opentyrian-A-none-center.cfg` | None | 320×200 | **32.4** | not measured | 33.5 (capped) |
+| `opentyrian-B-2x-center.cfg` | 2x | 640×400 | 20.5 (was 18) | 31 | **38–44.8** |
+| `opentyrian-D-4x-center.cfg` | 4x | 1280×800 | not measured | 10 (was 9) | **~31** |
+| `opentyrian-C-scale2x-integer.cfg` | Scale2x | grows | worse than B | worse than B | unusable (interpolates) |
+
+The last column is the same binary on an 8-bit guest, where the palette path
+switches itself on, and it is the one that matters for real hardware. **Mind the caps**: the 1x figure sat within 1 fps of
+the 34.8 fps Normal-speed throttle for thirty consecutive intervals, so it is a
+lower bound, not a measurement — see "Fix `gameSpeed` before comparing anything"
+below. The 2x and 4x figures are genuinely renderer-limited. It is worth **3.1× at 4x** (10 → 31 fps), which makes
+a native 1280×800 picture viable for the first time — with no host-side scaling,
+which does not exist on a real Indy anyway. The "was" figures are before
+`FAST_NN_SCALER`; `Scale2x`/`Scale3x`/`hqNx` interpolate colours and cannot work
+in an indexed space at all.
+
+The "was" figures are before `FAST_NN_SCALER`. Read fps from the **interval**
+readings once the demo is running, not from `avg` — `avg` includes the title
+screen, where presents happen only on input, and takes thousands of frames to
+shed it.
+
+> **These numbers are emulator numbers, and the deployment target is a real
+> Indy.** `iris`'s cost model is not an R4400's — its dominant cost is the
+> simulated memory path, which is why halving `nn_32`'s instruction count bought
+> only +14% there. Emulator fps are **not predictive of real hardware in either
+> direction** and must not be used to accept or reject a change for the Indy. Two
+> things that follow: the host-side `scale = 2` trick below exists only in the
+> emulator, and the 8-bit path matters far more on hardware than these numbers
+> suggest. What does transfer is the byte-traffic arithmetic — see "8-bit palette
+> output".
+
+fps measured with `FPS_COUNTER` during the attract-mode demo. The game throttles
+itself to **34.8 fps** (`setDelay(frameCountMax)`, `pitPeriod = 0.000838 ms`,
+`delaySpeed = 0x4300` → 14.375 ms tick, `frameCountMax = 2`), so A on the
+interpreter is already at full speed and there is nothing above that to win.
+
+**The CPU JIT is the single largest lever: ~1.7× (18 → 30 fps at 2x).** It is a
+separate binary, `iris_jit` (`SGI_Emu/iris_jit_run.sh`), not a flag on `iris`. It
+does accept `--gdb-port`, though the launch script does not pass it. Caveat from
+use: it is less reliable than the interpreter.
+
+That measurement is also the cleanest proof of where the bottleneck is. Swapping
+the CPU core gained 1.7× on a workload where the graphics engine had ~8× headroom
+(see "Be precise about what the hardware can and cannot do" below) — so *in the
+emulator* the limit is the emulated CPU, and only CPU-side or pixel-count changes
+can move it. That conclusion does not carry to the Indy, where the host→VRAM
+crossing costs real time.
+
+**Two routes to a 640×400 picture, both at full speed — pick either:**
+
+| route | fps | notes |
+| --- | --- | --- |
+| config A + `scale = 2` in `iris.toml`, interpreter | 32.4 | sharp; runs on the more reliable core; needs the `iris.toml` edit below |
+| config B, `iris_jit` | 31, peaks 32.8 | native 640×400, no config change; JIT is less reliable |
+
+Both figures are for the 32-bit output path. **An indexed display beats both**:
+2x under `iris_jit` measured 38–44.8 fps on the 8-bit guest — see "8-bit palette
+output". On real Indy hardware the host-scaling route does not exist at all, so
+palette mode is the only one of these that transfers.
+
+**Don't use the in-game scalers on this target — magnify in the emulator.** The
+guest renders 320×200 and iris upscales for free, pixel-exact. In the machine's
+`iris.toml`:
+
+```toml
+scale = 2
+
+[graphics]
+resolution = "1024x768"
+```
+
+That gives 640×400 sharp physical pixels at 32.4 fps, versus config B's 640×400
+at ~18. Two constraints from `iris/src/ui.rs` make the resolution line necessary
+rather than cosmetic: the unfiltered integer `texelFetch` shader is used **only
+at exactly 1× and 2×** (anything else falls back to a trilinear sampler, i.e.
+blurry), and `letterbox()` budgets `min(win_w/indy_w, win_h/(indy_h + 16))` — so
+2× of the Indy's default 1280×1024 desktop needs 2080 px of host display height.
+1024×768 needs only 1568. The mode is applied at VM start, so it needs an
+emulator restart. C is strictly slower than B, not faster: same output size but
+an expensive filter instead of pixel doubling, and `Integer` mode also defeats
+`SKIP_REDUNDANT_CLEAR`.
+
+`Center` is what makes the 2x/4x modes usable: it keeps `SDL_RenderCopy`
+unscaled, so on the 24-bit TrueColor visual the present is a row memcpy. The `2x`
+and `4x` scalers are plain pixel doubling/quadrupling (`nn_32`), not filters.
+
+The file format is *not* INI: it is `section 'video'` followed by tab-indented
+`item 'key' 'value'` lines (see `config_file.c`'s `config_write`). Lines starting
+with `#` are silently skipped as invalid directives, so they work as comments — but
+the game rewrites the whole file on exit, which drops them.
+
+Why the variants matter: `scale_and_flip()` (`video.c`) runs a software scaler into
+a 32-bit RGB888 texture (`int bpp = 32; // TODOSDL2`), then `SDL_RenderClear` +
+`SDL_RenderCopy` over the whole window through SDL's software renderer. With
+`scaling_mode = Integer` (the default) the destination rect grows with the window
+(`calc_dst_render_rect`), so cost scales with window *area* — this is why a
+maximised window crawls. The IRIX guest now runs a **24-bit** X visual, so the
+hardcoded 32-bit texture format matches the window surface and no per-pixel colour
+conversion happens (it used to be RGB888 → INDEX8 on the old 8-bit PseudoColor
+visual, which is what made everything crawl).
+
+**That does not make the 8-bit path moot** — an earlier version of this file said
+it did, on the grounds that there is no colour conversion left to remove. That
+reasoning only covers *conversion*, and the measured evidence (see "The replaced
+nearest-neighbour scaler") says iris's cost is dominated by **bytes moved**. Byte
+traffic per frame at 2x, as the path stands:
+
+| step | traffic |
+| --- | --- |
+| scaler → texture | reads 64 kB, writes 1 MB |
+| `SDL_RenderCopy` texture → window surface | **reads 1 MB, writes 1 MB** |
+| `XShmPutImage` → VRAM | reads 1 MB, writes 1 MB |
+| total | **~6.1 MB** |
+
+So `SDL_RenderCopy` is an entire redundant copy: every pixel is written to memory
+twice before the X server ever sees it. Two candidate changes, in the order they
+should be attempted:
+
+- **A — scale straight into the window surface** (`SDL_GetWindowSurface` +
+  `SDL_UpdateWindowSurfaceRects`), still 32bpp: **6.1 → 3.1 MB**. No visual
+  change, no colormap, no palette work. Best risk/reward by a wide margin.
+- **B — A plus an 8-bit visual**: **3.1 → 0.83 MB**. `SDL_x11window.c:394` can
+  already force a visual via `SDL_VIDEO_X11_VISUALID` and creates an `AllocAll`
+  colormap for it at line 460, so the X11 plumbing exists. But the **software
+  renderer cannot carry INDEX8 textures** (`SDL_render_sw.c:878-885` lists only
+  ARGB/ABGR/RGBA/BGRA8888, RGB/BGR888, RGB565, RGB555), which is precisely why B
+  requires A first. Two real costs: the game repalettes constantly (the fades in
+  `palette.c`), so every fade frame means an `XStoreColors` of 256 entries through
+  the emulated XMAP/CMAP; and a private colormap brings back 8-bit desktop colour
+  flashing on focus change.
+
+**B is implemented** (see "8-bit palette output" below) and it subsumes A: writing indices
+straight into the window surface removes the redundant `SDL_RenderCopy` as a side
+effect. Measured 38–44.8 fps at 2x under `iris_jit`, against 31 for the 32-bit
+path. A on its own was never implemented and no longer needs to be.
+
+## There is no ~32.5 fps ceiling — that hypothesis was wrong
+
+Earlier revisions of this file claimed a "practical ceiling of ~32.5 fps"
+because two very different configurations both peaked there (1x on the
+interpreter at 32.4, 2x under `iris_jit` at 32.8) and blamed `SDL_GetTicks()`
+granularity. **The 8-bit path refuted it**: the same 2x/JIT workload then
+measured 38–44.8 fps. Both earlier numbers were limited by the 32-bit rendering
+path, and the agreement between them was a coincidence of two different costs
+happening to land close together.
+
+Two lessons worth keeping:
+
+- **A plateau shared by two configurations is not evidence of a common limit**
+  unless the two differ in the thing being blamed. Both of those configurations
+  used the same output path, which is what actually capped them.
+- Treat the frame counter as measuring *this build's* limit, not the machine's.
+
+**The game's own pacing is also not a fixed 34.8 fps.** `nortsong.c` waits until
+`setDelay(frameCountMax)`'s deadline, where
+`delayPeriod = 0x4300 * pitPeriod = 14.375 ms`, so `frameCountMax == 2` gives
+28.75 ms — the 34.8 fps figure quoted elsewhere. But `frameCountMax` is not a
+constant: `config.c` sets 2, 3 or 4 from the detail setting, and `fonthand.c`
+sets it to **0** in places, which means no wait at all. Measured rates above
+34.8 fps are therefore expected in some phases, not a bug.
+
+## Graphics mode report
+
+The build prints what SDL actually negotiated, right before the window is shown.
+Measured on the current 24-bit guest:
+
+```
+video: display 0: 1280x1024 @ 0 Hz, SDL_PIXELFORMAT_BGR888, 16777216 colors
+video: window 640x400, SDL_PIXELFORMAT_BGR888: 32 bpp, 16777216 colors (R=0x000000ff G=0x0000ff00 B=0x00ff0000)
+video: renderer 'software', software, output 640x400
+video: 320x200 -> scaler '2x' (640x400), scaling mode 'Center', windowed
+```
+
+Colour counts come from the channel masks (2^(R+G+B bits), or 2^bpp when
+indexed), not from the bit depth — so XRGB8888 reports 16.7 M, not 2^32. `0 Hz` is
+normal: the IRIX X server has no XRandR/XF86VidMode, so SDL cannot report a
+refresh rate.
+
+**The visual is BGR888, not RGB888** — matching the emulated Newport framebuffer
+(iris describes its `rgb.bin` dump as "24-bit BGR"). Upstream's `init_texture()`
+hardcodes `SDL_PIXELFORMAT_RGB888`, which would make every `SDL_RenderCopy()` swap
+channels per pixel on the way to the window surface. `NATIVE_TEX_FORMAT=1`
+(default) instead builds the texture in the window's own format, so SDL blits
+same-format to same-format. Colours stay correct because `palette.c` derives
+`rgb_palette[]` with `SDL_MapRGB(main_window_tex_format, ...)`; the other pixel
+consumers are format-agnostic too (`yuv_palette[]` comes from `rgb_to_yuv()` on
+raw components, `scale2x`/`3x` only compare and copy whole pixels, and hqNx's
+`0x00FF00`/`0xFF00FF` interpolation masks treat both outer channels identically).
+
+Implementation: `video.c` calls `SDL_ShowWindow()` exactly once, at the very end of
+`init_video()` once window/renderer/texture/scaler all exist, and
+`SDL_AllocFormat()`/`SDL_CreateTexture()` exactly once each, in `init_texture()`.
+`compat/sgi_compat.h` rewrites those three calls with `#define`s pointing at
+wrappers in `compat/sgi_sdl_hooks.c`, which do their work and then call the real
+SDL functions — so nothing in `opentyrian2000-master/src` is touched. That file is
+the one exception to "everything in `compat/` is a header": it is a real
+translation unit, listed in the Makefile's `COMPAT_SRCS` and compiled by its own
+rule with `COMPAT_CPPFLAGS` — the same flags *minus* the `-include` of
+`sgi_compat.h`, so it sees the genuine SDL entry points it wraps, plus
+`-I$(GAME_SRC)` so it can read the game's `main_window`/`scaler`/`scaling_mode`
+externs. To check the hooks survived a change, `mips-sgi-irix6n32-nm
+build/obj/video.o` should show `U sgi_show_window_verbose`,
+`U sgi_alloc_native_format` and `U sgi_create_native_texture`.
+
+## Measuring frame rate
+
+`FPS_COUNTER` (default: every 2000 ms) wraps `scale_and_flip()`'s
+`SDL_RenderPresent()` and reports to stderr:
+
+```
+fps: 31.4  (avg 29.8 over 1204 frames)
+```
+
+Interval rate plus the running average since the first frame. No on-screen
+overlay on purpose — drawing into the game's 8-bit surface would cost frame time
+and skew the number being measured. Note the game throttles itself (`setDelay`/
+`getDelayTicks` in `nortsong.c`), so above roughly 35 fps the counter measures the
+target rate, not the headroom; the interesting case is when it sits *below* that.
+
+Things worth A/B-ing with it, and what to expect:
+
+**Fix `gameSpeed` before comparing anything.** The frame-rate cap is a *game
+setting*, not a property of the machine: `config.c:550` maps it to `fastPlay`,
+which picks `delaySpeed` and `frameCountMax`, and `nortsong.c` waits on the
+resulting deadline.
+
+| gameSpeed | `fastPlay` | speed | frameCountMax | cap |
+| --- | --- | --- | --- | --- |
+| Slug Mode | 3 | 0x5300 | 4 | 14.0 fps |
+| Slower | 4 | 0x4300 | 3 | 23.2 fps |
+| Slow / **Normal** | 5 / 0 | 0x4300 | 2 | **34.8 fps** |
+| **Pentium Hyper** | 1 | 0x3000 | 2 | **48.6 fps** |
+
+`gameSpeed` lives in **`tyrian.cfg`**, not `opentyrian.cfg` — read at
+`config.c:789`, written back at `:1139`, defaulting to Normal only when the file
+is absent (`:824`). `make deploy` does **not** ship `tyrian.cfg`, so it persists
+in the game's working directory across runs and silently differs between
+measurements. This already invalidated one comparison here: 1x measured 33.5 fps
+against 2x's 38–44.8, which looks like more pixels running faster, and was
+actually 1x sitting on the 34.8 cap while 2x had Pentium Hyper's 48.6.
+
+So: **to measure rendering, put the cap out of the way** — set Pentium Hyper, or
+delete `tyrian.cfg` for a known Normal. A reading pinned within ~1 fps of a cap
+is measuring the throttle, not the renderer; that near-total lack of variance is
+itself the tell.
+
+**Which phase you measure decides the number.** Menu, attract-mode demo and real
+gameplay have completely different profiles — the menu presents only on input, so
+its rate is erratic *and higher* than gameplay (3.8 to 24.2 fps within one run
+here). Only a reading taken while the demo or a level is actually running means
+anything, and only after enough frames for `avg` to settle; a hundred-odd frames
+is still startup. Two conclusions in this project were wrong because of this.
+
+Things worth A/B-ing with it, and what to expect:
+
+| change | how | expectation |
+| --- | --- | --- |
+| emulator CPU JIT | `./iris_jit_run.sh` vs `./iris_run.sh` | **largest lever: ~1.7×** (18 → 30 fps at 2x); JIT less reliable |
+| scaler / scaling mode | `make deploy DEPLOY_CFG=config/…` | large: 32.4 fps at 1x vs ~18 at 2x (interpreter) |
+| `AUDIO_RATE` | `make AUDIO_RATE=44100` | large; 1.8× on the audio share, not 4× (see below) |
+| `NATIVE_TEX_FORMAT` | `make NATIVE_TEX_FORMAT=0` | removes a per-pixel channel swap |
+| `SKIP_REDUNDANT_CLEAR` | `make SKIP_REDUNDANT_CLEAR=0` | removes a `w*h*4` fill per frame |
+
+**Do not bother with the X11 present path.** `X11_UpdateWindowFramebuffer()` ends
+with `XSync(display, False)` — a full round trip per presented frame. Replacing
+it with `XFlush()` was implemented here and then reverted, because the guest is
+**uniprocessor**: the X server's drawing happens on the same CPU either way, so
+only the blocking hand-off goes away (a few percent at best), while it opens a
+real tearing window — `XShmPutImage()` has the server read the shared image
+directly, so without the sync frame N+1 can be written while the server is still
+reading frame N. Doing it properly needs `XShmPutImage(..., send_event=True)`
+plus waiting for `ShmCompletion` at the top of the function, which also needs
+`XShmGetEventBase` and `XIfEvent` added to `SDL_x11sym.h`. Not worth it.
+
+**MIT-SHM is already in use** — do not re-investigate this either. Verified with
+an `SDL_Log` in `X11_CreateWindowFramebuffer`'s success path, which is the only
+way to tell: SDL `shmctl(IPC_RMID)`s the segment immediately after attaching, so
+`ipcs -m` shows nothing either way. (That log line appears **twice** at startup:
+`init_scaler()` calls `SDL_SetWindowSize()` after `init_texture()`, invalidating
+the window surface, and the graphics-mode report then asks for it again. Startup
+only, harmless.)
+
+**Be precise about what the hardware can and cannot do**, because two opposite
+sloppy claims both invite re-investigation: "Newport has no blitter" is false, and
+so was this file's earlier "there is no hardware acceleration to be had". Audited
+against the Newport ASIC datasheets (REX3, RB2, RO1, VC2, XMAP9) — full write-up
+with line citations in [doc/scale_accel.md](doc/scale_accel.md).
+
+REX3 *does* have a blitter. Its four opcodes are `NOOP`/`READ`/`DRAW`/`SCR2SCR`
+(`iris/src/rex3.rs:313`), and `SCR2SCR` is a real VRAM→VRAM block copy with logic
+ops and `SPAN`/`BLOCK`/`I_LINE`/`F_LINE`/`A_LINE` addressing. What it cannot do is
+**scale**: the REX3 spec contains zero occurrences of stretch/zoom/magnify/expand,
+and every "increment/slope/step" register (`BRESD`, `BRESOCTINC1/2`, `SLOPERED…`,
+`XYMOVE`, `YSTRIDE`) drives line stepping or Gouraud shading, never a destination
+address stride. (`dblsrc` looks like pixel doubling and is not — it is
+double-*buffer* read-source select, REX3 spec §3.7; per
+`rex3_jit/compiler.rs:506` its shift is derived from `drawdepth`, so it selects the
+packed-pixel slot at sub-24bpp depths.) SCR2SCR is also the *wrong* tool even
+where it fits: 40 Mpix/s against the host blit's 50 Mpix/s, so magnifying with 1:1
+copies loses on throughput before the one-blit-per-column problem is even reached.
+
+**There is no scanout-side zoom either — the "RO1 scale" claim here was wrong.**
+An earlier version of this file said the RO1 datasheet "advertises scale/rotating
+data between the VRAM ICs and the XMAP3 — a free zoom on the scanout path", and
+blamed iris for not emulating it. That sentence came from erikarn's index page,
+not from the datasheet: the word "scale" does not occur in the RO1 spec at all,
+and the part is XMAP9, not XMAP3. RO1's "rotate" is a 0–3 pixel barrel
+*permutation* undoing the `Y MOD 4` bank staggering REX3 applies when writing —
+bijective, nothing duplicated. Vertical replication is blocked by VRAM geometry
+regardless: one VRAM row holds scanlines Y and **Y+4**, so suppressing a transfer
+cycle yields off-screen memory and then the wrong line, not a repeat.
+
+**What is real and reachable: IRIS GL's `rectzoom`.** Integer 2x/4x pixel
+replication from a packed 8-bit colour-index source in one call, documented as
+supported on Indy (which rounds *fractional* zoom to integer — exactly the case we
+want). `libgl.so` and `GLXlink`/`GLXwinset` are in the sysroot, so it binds to an
+existing X window. It cuts main-memory traffic per frame at 2x from ~576 kB to
+~64 kB by never materialising the magnified image. The REX3-side cost is
+unchanged — 5.1 ms at 640x400, 20.5 ms at 1280x800, from the spec's 50 Mpix/s
+host-blit rate — which is why **2x is comfortable on real hardware and 4x sits at
+the edge** of the 28.75 ms tick. See [doc/scale_accel.md](doc/scale_accel.md),
+which also covers the other levers the datasheets do offer (32 hardware palettes
+for fades, `TOPSCAN` pan, `FASTCLEAR` for borders).
+
+**In the emulator none of this is the bottleneck: the emulated REX3 has ~8×
+headroom.** Gameplay at 1x draws ~1.0M REX ops/s where the menu has been measured
+at 8.6M, and `perf snapshot` reports `JIT 99%` — blits are already
+host-JIT-compiled and cheap. But that is an *emulator* fact, and precisely the
+kind of number the "emulator fps are not predictive" warning above is about: on a
+real Indy the host→VRAM crossing is a genuine cost, which is what makes
+`rectzoom` worth pursuing there and pointless here.
+
+Structurally, a blitter accelerates copies *within* video memory, and this game
+makes none: the CPU recomputes every pixel in main memory each frame, so every
+frame must cross the host→screen boundary regardless. What `rectzoom` changes is
+not that crossing but who pays for its width — the magnified pixels still go over
+GIO into REX3, but they are generated inside the pixel pipeline and never touch
+main memory. Core X11 cannot express this: `XCopyArea`/`XPutImage` are 1:1, so
+nothing below SDL can ask for a scaled blit.
+
+## 8-bit palette output (automatic, no build switch)
+
+**This is the mode that matters for real Indy hardware.** A base Indy's default X
+visual is depth-8 PseudoColor — exactly what Bug #7 found — so on target hardware
+this is not an optimisation, it is the native path. The emulator's guest was
+reconfigured to 24-bit, which is why everything else in this file describes a
+32-bit path.
+
+The stock path is doubly wasteful on indexed hardware: it expands the game's
+8-bit surface into a 32-bit texture, and then `SDL_RenderCopy` copies that texture
+into the window surface, so **every pixel is written to memory twice, at four
+times the width it needs**. Per frame at 2x that is ~6.1 MB where ~0.83 MB would
+do; at 4x, ~20 MB against ~3 MB. A real Indy's memory bus sustains roughly
+100–150 MB/s, so 4x at 32bpp (~700 MB/s at 35 fps) is not reachable at all.
+
+**How the mode is chosen.** Entirely at runtime, from what the X server actually
+handed SDL: `sgi_palette_direct_active()` (`compat/sgi_hooks.h`) asks whether the
+window surface is INDEX8. There is deliberately **no build switch** — the
+deployment target is indexed and the test emulator is not, so a compile-time
+choice would mean shipping the wrong binary to one of them. Every wrapper in
+`compat/sgi_sdl_hooks.c` forwards to the SDL function it shadows when the answer
+is no, and `nn_32` carries both inner loops (verifiable: the linked `nn_32`
+contains `sb` for the indexed path and `sd` for the 32-bit ones).
+
+**How it works.** `SDL_LockTexture` hands the scaler the *window surface's* pixels,
+`nn_32` writes palette indices one byte each, and `SDL_RenderCopy` becomes a no-op
+because the pixels are already where they belong. `SDL_RenderPresent` needs no
+hook — the software renderer's `SW_RenderPresent` is `SDL_UpdateWindowSurface()`
+already (`SDL_render_sw.c:779`).
+
+**Colours, without touching `palette.c`.** `native_texture_format()` rejects
+INDEX8 as a texture format (`SDL_BYTESPERPIXEL != 4`) and falls back to RGB888, so
+`rgb_palette[]` keeps holding recoverable true-colour values. The `SDL_RenderCopy`
+hook `memcmp`s that 1 kB array against a cached copy and, on change, unpacks it
+into the window surface's `SDL_Palette`. That bumps `SDL_Palette::version`, which
+the patched `X11_UpdateWindowFramebuffer` notices and pushes out with
+`XStoreColors` (PORTING.md Bug #9). Ordinary gameplay never changes the palette;
+fades change it every frame, which is inherent.
+
+**Measured** on the 8-bit guest under `iris_jit`: 2x went 31 → **38–44.8 fps**,
+4x went 10 → **~31 fps**. The 4x figure is the important one — it is a native
+1280×800 picture at close to full speed, reached without any host-side scaling,
+which is the only thing that transfers to real hardware. The gain at 4x (3.1×) is
+larger than at 2x because the byte traffic it removes scales with the pixel count.
+
+**Runtime fallback.** `sgi_palette_direct_active()` (`compat/sgi_hooks.h`) requires
+the window surface to actually be INDEX8 **and** `scaling_mode == SCALE_CENTER`
+with the window exactly the scaler's size — writing into the surface ignores the
+`dst_rect` that `SDL_RenderCopy` would have honoured. Any other case falls back to
+the stock 32-bit path automatically, so the same binary is safe on a 24-bit
+desktop; it simply behaves like the stock build. **This is why there is no build
+switch:** the target hardware is indexed and the test emulator is not, and a
+compile-time choice would mean shipping the wrong binary to one of them.
+
+**Constraint:** `Scale2x`/`Scale3x`/`hqNx` interpolate colours, which is
+meaningless in an indexed space — use None/2x/3x/4x. (Scale2x/3x only compare and
+copy whole pixels so they could be ported later; hqNx cannot be.)
+
+## Stale-build traps (three of them, all fixed — but check when confused)
+
+Every one of these ends the same way: the build succeeds, the binary looks fine,
+and the change simply is not in it. All three have actually happened here.
+
+1. **Flags are not files.** Every knob is a `-D`, and toggling one on the command
+   line (`make FAST_NN_SCALER=0`) changes nothing on disk, so make would relink
+   objects built with the *previous* flags. Fixed with `$(OBJDIR)/.build-flags`,
+   which records the exact flag set, is rewritten only when it differs, and is a
+   prerequisite of every object. A change prints
+   `build flags changed -- rebuilding all objects`.
+2. **Editing the Makefile.** Same class; objects also depend on the `Makefile`.
+3. **Rebuilding SDL.** `libSDL2.a` is linked statically, so a rebuilt Stage 1
+   changes the binary — but make cannot infer that from `-lSDL2`. Running
+   `./build-sdl2.sh` and then `make` used to leave the old binary untouched,
+   because no `.o` got newer. The most misleading of the three, since Stage 1
+   takes minutes and clearly *did* do something. Fixed by making `$(TARGET)`
+   depend on `$(SDL2_LINK_LIBS)`.
+
+When in doubt, compare timestamps (`ls -la lib/lib/libSDL2.a opentyrian2000.bin`
+— the binary must be newer) and verify the symbols with `nm` as described below.
+Deployment has no such trap: `make deploy` and `make sgi_deploy` copy
+unconditionally, and the `md5sum` of the built, staged and shared copies should
+match.
+
+## The replaced nearest-neighbour scaler
+
+`FAST_NN_SCALER` (default `1`) swaps `video_scale.c`'s `nn_32()` for the
+MIPS-tuned one in `compat/sgi_video_scale.c`. Stock `nn_32` was the single
+largest consumer of frame time during gameplay — 44% of sampled instructions at
+the 2x scaler. Three fixes, all in that one file:
+
+1. **Palette lookup hoisted out of the replication loop.** Stock does
+   `*(Uint32 *)dst = rgb_palette[*src]` *inside* the `for (z = scale; ...)` loop.
+   The compiler cannot lift it: `dst` is a `Uint8 *`, which aliases everything,
+   so the store may clobber `rgb_palette[]` or `*src` and both must be reloaded
+   after it. That is 2× the needed loads at 2x, 4× at 4x.
+2. **Paired 64-bit stores.** Horizontal doubling writes two *identical* pixels,
+   and N32 has 64-bit registers, so `p |= p << 32` plus one `sd` replaces two
+   `sw`. Endian-neutral because both halves hold the same pixel.
+3. **Both output rows written in one pass** instead of `memcpy`ing row 1 into
+   row 2, which dropped a whole read-back pass.
+
+Memory operations per 320-pixel source row at 2x: **2560 → 1280**.
+
+The generic path (any scale but 2) keeps the stock structure but still gets fix 1,
+so 3x/4x benefit too. Build `FAST_NN_SCALER=0` for the stock routine.
+
+**How it is installed without touching the game sources.** `video_scale.c` is
+compiled with `-D'nn_32(a,b)=sgi_stock_nn_32(a,b)'`. Being *function-like*, the
+macro rewrites that file's forward declaration and its definition — both carry a
+parameter list — but not the bare `nn_32` tokens in its `scalers[]` table, so the
+table binds to the replacement. Two traps this walked into, both now guarded:
+
+- The declaration in `sgi_compat.h` must be written `(nn_32)(...)` — parenthesised,
+  so the macro cannot fire on it. Without that it gets renamed too and collides
+  with video_scale.c's own prototype.
+- **`make` does not track `-D` changes**, so toggling the knob relinked a stale
+  `video_scale.o` and the new routine sat there as dead code while the game kept
+  calling the old one. Objects now depend on the `Makefile`.
+
+Verifying it actually took, which is worth doing because both failure modes above
+are silent:
+
+```sh
+mips-sgi-irix6n32-nm build/obj/video_scale.o | grep nn_32   # expect: U nn_32
+mips-sgi-irix6n32-nm opentyrian2000.bin | grep nn_32        # expect one T nn_32
+# and that nn_32 must contain sd / dsll32 / lwu:
+mips-sgi-irix6n32-objdump -d opentyrian2000.bin | grep -A40 "<nn_32>:" | grep -c sd
+```
+
+The `scalers[]` table lives in `.data.rel.ro`, not `.rodata`, and should hold
+that address exactly 4 times (None, 2x, 3x, 4x).
+
+**Measured effect: +11%** (2x on the interpreter, 18 → 20 fps; 4x, 9 → 10 fps).
+That is far less than predicted, and the reason matters more than the gain:
+
+The prediction assumed emulator time tracks **instruction count** — the rewrite
+cuts it 2.4× (88 → 36 instructions per 4 source pixels at 2x), and stock `nn_32`
+was 44% of samples. But that 44% is a share of *executed instructions*, not of
+time, and what the rewrite does **not** change is the number of **bytes moved**:
+640×400×4 = 1 MB per frame, whether written as eight `sw` or four `sd`. The
+evidence says iris's cost is dominated by the memory path (cache simulation,
+per-cache-line access), not by instruction decode. Two independent changes both
+landing on exactly +11% points the same way.
+
+**Consequence: further instruction-level tuning of the pixel path is not worth
+it.** Pairing two *different* pixels into one `sd` at 1x, for instance, would
+again save instructions and not bytes. The lever is the pixel count, and the
+answer to that is host-side scaling (above), not a better inner loop.
+
+One caveat on that +11%: it was reported as *visibly* much smoother than the
+number suggests, which is plausible but unproven. The scaler is a **fixed**
+per-frame cost — it always converts the whole 320×200 regardless of what is on
+screen — so making it cheaper shortens every frame by the same number of
+milliseconds, improving the worst frames as much as the best. Since the game
+paces itself to 34.8 fps and at 18 fps was missing that deadline on every frame,
+shaving a constant cost lets *some* frames land on a regular tick instead of
+whenever they finish: small gain in mean, larger drop in variance. Dropping the
+per-row `memcpy` also removed a periodic burst of memory traffic that could evict
+cache and cause occasional long frames. If this matters, measure the **spread of
+consecutive interval readings**, not the average — that is what perceived
+smoothness tracks.
+
+## Profiling the guest
+
+Three approaches, in increasing order of intrusiveness. Full write-up in
+PORTING.md §7.
+
+**1. `perf snapshot` rate counters — non-invasive.** The iris monitor
+(`telnet 127.0.0.1 8888`) answers this without taking the executor lock, so the
+guest keeps running. Sample twice and difference:
+
+```sh
+snap() { { printf 'perf snapshot\n'; sleep 1.0; } | nc -N 127.0.0.1 8888; }
+a=$(snap); sleep 30; b=$(snap)
+```
+
+Use **`fastticks` as the clock, not host wall time** — it is a real-time
+~994.7 Hz counter inside the guest, so the unknown latency in each `nc` call
+stops mattering. `HAL2 underruns` must be 0. `cycles`/`fastticks` gives effective
+emulated CPU speed (~140–148 MHz measured).
+
+**`REX3 GO` is not an fps proxy** — it counts REX3 *commands* (spans, blits), not
+pixels, and the ratio does not transfer between scales. A "≈1 op per output
+pixel" calibration predicted 15–17 fps where the game's own counter said 32.4.
+Use it only to distinguish drawing from not drawing: idle desktop is tens of
+thousands per 6 s, gameplay ~1M/s, tens of millions per 6 s means something is
+spinning. Also keep the whole window **inside one demo run** — readings that
+straddled the demo's end came out ~35% low.
+
+**2. Instruction histogram — `tools/iris-sample.sh` + `tools/iris-report.py`.**
+iris keeps a ring buffer of the last 1M executed instructions (`dt file <path>
+<n>`). One dump is only ~6 ms of guest time, so it catches whichever phase of the
+frame was running — take many small dumps and pool them (`ENTRIES=65536` by
+default, not the full 1M, which would write ~50 MB and stop the CPU for seconds).
+
+```sh
+tools/iris-sample.sh 12 3 /tmp/iris-prof      # 12 samples, 3 s apart
+tools/iris-report.py opentyrian2000.bin /tmp/iris-prof
+```
+
+**`dt` needs the executor lock, so the guest freezes for a few seconds per
+sample — say so before running it, and expect to restart the game afterwards.**
+Stopping the CPU does not stop the wallclock the emulated HAL2 codec is anchored
+to, so on resume it thinks seconds of samples are owed, the audio thread is
+re-entered back-to-back to catch up, OPL2 cannot produce them in a hurry, and the
+main thread starves. That state is self-sustaining and looks exactly like the
+livelock below. Profile with the game's `-s` flag when audio is not the subject.
+The script `trap`s on exit so being killed mid-sample still leaves the CPU
+running, and it prints a health check afterwards (both a zero and a
+tens-of-millions `REX3 GO` reading mean trouble).
+
+`iris-report.py` buckets PCs into IRIX kernel (`>= 0xFFFFFFFF80000000`),
+game + statically linked SDL2 (`.init`/`.text`/`.fini` from `readelf -SW`), and
+everything else (shared libs, most likely the X server), resolving game symbols
+via `nm -n`. Static SDL2 carries no DWARF, so symbols beat `addr2line` there.
+
+**3. GDB PC sampling** — see "How this was diagnosed" below. Attaching stops the
+CPU and detaching leaves it stopped.
+
+For freeze-free profiling, iris built with `--features developer` offers
+`trace start <path>` instead, which needs no stopping at all — worth building if
+much more profiling is planned.
+
+## Audio rate and the frozen-picture livelock
+
+Symptom: music keeps playing, the picture is frozen solid, input dead. It is not a
+crash and not a machine-level hang — the emulated CPU is running flat out.
+
+Root cause: `loudness.c` asks for `11025 * OUTPUT_QUALITY` = **44100 Hz**
+(`#define OUTPUT_QUALITY 4`), sets `audioSampleRate` from what it got, and
+`opl.h`'s `opl_init()` hands that to `adlib_init()`. So the OPL2/AdLib emulator in
+`opl.c` synthesises 44 100 samples per second inside the SDL audio callback —
+`adlib_getsample()` walking every channel's operators through `operator_output()`
+and `operator_advance()`. The emulated Indy cannot do that in real time, and
+`DMEDIA_WaitDevice()` (`sdl2-irix/src/audio/dmedia/SDL_irixaudio.c`) only sleeps
+while the device queue is *ahead*, so once synthesis falls behind, the audio thread
+is re-entered immediately, forever. It then starves the main thread, which never
+gets to draw. Audio keeps coming out, which is exactly why it looks like a video
+bug.
+
+The default `AUDIO_RATE=11025` cuts that cost 4× via the `SDL_OpenAudioDevice`
+hook in `compat/sgi_sdl_hooks.c`, which also clears
+`SDL_AUDIO_ALLOW_FREQUENCY_CHANGE` so the driver cannot hand 44100 straight back.
+11025 Hz is the rate the game's own sound effects are stored at (`nortsong.c`), so
+their conversion degenerates to an 8→16-bit widening. `ask.samples` is left alone,
+so the same buffer now covers 4× as much time and the audio thread wakes less
+often. Startup then reports:
+
+```
+audio: capping requested rate 44100 -> 11025 Hz (OPL synthesis cost, ...)
+audio: driver 'AL', asked 11025 Hz / 1024 samples, got 11025 Hz / 1024 samples / 1 ch, 16-bit
+```
+
+Runtime escape hatches if it ever bites again: `./opentyrian2000.bin -s` disables
+audio entirely, and the in-game options menu can toggle music off on its own
+(`music_disabled`, `opentyr.c`), which skips the OPL work while keeping sound
+effects.
+
+### How this was diagnosed (repeatable)
+
+**Attaching stops the emulated CPU, and detaching leaves it stopped** — so this
+procedure freezes the guest repeatedly while it runs. It looks exactly like the
+bug being hunted. Never run it while someone is using the machine; say what you
+are doing first, and resume with `start` on the monitor when finished.
+
+The whole-machine GDB stub gives one PC per attach, so *sample* it. With the
+emulator running under `iris_gdb_run.sh`:
+
+```sh
+# 1. Is the machine alive at all, and is anything being drawn?
+{ printf 'perf snapshot\n'; sleep 1.5; } | nc 127.0.0.1 8888
+```
+
+`CPU running: true` with `cycles` climbing but **`REX3 GO` not moving at all**
+means the CPU is busy while nothing is drawing — i.e. a userspace spin, not a
+hang. (`HAL2 underruns` in the millions is the audio-starvation fingerprint.)
+
+```sh
+# 2. Sample the PC: attach, print, detach, resume, repeat.
+#    Detaching leaves the CPU stopped -- 'start' on the monitor resumes it.
+gdb-multiarch -batch -nx -ex 'set endian big' -ex 'set architecture mips:isa64' \
+  -ex 'set mips abi n64' -ex 'set mips mask-address off' \
+  -ex 'target remote localhost:1234' -ex 'printf "PC=%#lx RA=%#lx\n", $pc, $ra' \
+  opentyrian2000.bin
+{ printf 'start\n'; sleep 0.7; } | nc 127.0.0.1 8888
+
+# 3. Turn the addresses into source lines (the binary is built with -g).
+mips-sgi-irix6n32-addr2line -f -i -e opentyrian2000.bin 0x1004f2f8
+```
+
+Game code lives at `0x10016480` + ~0x176000 (`readelf -SW`), so a PC of
+`0xffffffff88……` is the IRIX kernel and anything around `0x022……` is a shared
+library. Eight samples were enough here: seven landed in `opl.c`.
+
+## Static linking status
+
+`libSDL2.a` and `libSDL2_net.a` are already fully static (Stage 1/1b install only
+`.a` files into `lib/lib/`, so `-lSDL2 -lSDL2_net` always pick them). Nothing more
+can be done: the cross toolchain's sysroot (`SGI_GCC/.../sysroot/usr/lib32`) ships
+static `.a` archives for almost none of the remaining system libraries the game
+links against (`-lX11 -lXext -laudio -ldmedia -lpthread -lm -lsocket -lnsl`) — only
+`libXext.a` exists; `libX11`, `libaudio`, `libdmedia`, `libpthread`, `libm`,
+`libsocket`, `libnsl`, and even `libc` itself are `.so`-only in this sysroot. A
+fully static binary is therefore not achievable from this sysroot regardless of
+Makefile flags. See PORTING.md §0 for the verified `ls`/`nm` evidence.
+
+## Debugging with GDB (via iris's GDB stub) in VS Code
+
+`iris` includes a built-in GDB Remote Serial Protocol stub (`iris/src/gdb_stub.rs`,
+documented in `iris/HACKING.md` §9).
+
+**Launch the emulator like this** — from `SGI/SGI_Emu/`, which holds the `iris` /
+`iris_jit` binaries, the `iris_*_run.sh` launchers, and the machine directory
+`sgi_irix_machine/` (`iris.toml`, `irix65.chd`, `nvram.bin`, `eeprom.bin`,
+`host_shared/`). This is what the launch scripts do and what `make deploy` targets:
+
+```sh
+cd /media/kulich/data/Emulation/SGI/SGI_Emu
+./iris --config sgi_irix_machine/iris.toml --gdb-port 1234
+```
+
+`iris_gdb_run.sh` is exactly that line. `iris_run.sh` / `iris_jit_run.sh` are the
+same without `--gdb-port` (the JIT binary does accept the flag — the script just
+does not pass it).
+
+Launch from `SGI_Emu/` rather than passing an absolute config path from elsewhere:
+`saves/` (snapshots) is hardcoded relative to the **current working directory** in
+`iris/src/ci.rs`, so launching from a different cwd silently starts a fresh
+snapshot store somewhere else. Everything else in `iris.toml` uses absolute
+paths, so only `saves/` depends on cwd.
+
+Without `--gdb-port` nothing listens on 1234 and the VS Code attach just fails
+(easy to hit: a plain `./iris --config sgi_irix_machine/iris.toml` looks identical
+in every other way — or uncomment `gdb_port = 1234` in the machine `iris.toml` and stop
+worrying about the flag). Confirm with `ss -tlnp | grep 1234`, or look for
+`GDB stub: listening on 127.0.0.1:1234` in the startup output. The port must
+match `miDebuggerServerAddress` in `.vscode/launch.json`.
+
+Rebuilding `iris` needs the project's real feature set — from `iris_kulich/`,
+`cargo build --release --bin iris --features rex-jit,chd`. A bare
+`cargo build --release` silently
+drops CHD support and `iris` then refuses to attach the `.chd` disk
+(`CHD image support not compiled in`). Cross-check the `iris: build features:`
+line in the startup output against the previous run's.
+
+**`iris-gui` does not take CLI flags at all** (`iris-gui/src/main.rs` has no
+argument parser) — `iris-gui --gdb-port 1234` is a no-op/error. Set the port
+instead via `gdb_port = 1234` in `iris.toml`, or in the running GUI:
+Configuration → **Debug** tab → "GDB stub port". Also: if `iris-gui` was built
+with `--features lightning`, the GDB stub is disabled entirely (the Debug tab
+shows a "Lightning build" warning instead of the port field) — rebuild without
+that feature if you need to debug.
+
+Setup on the host side (this project):
+- `Makefile` `CFLAGS` includes `-g` so `opentyrian2000.bin` carries DWARF debug info
+  matching the current sources.
+- Requires a MIPS-capable gdb: `sudo apt install gdb-multiarch` (the stock Ubuntu
+  `gdb` package has no MIPS target support — confirmed: `set architecture
+  mips:isa64` fails on it).
+- `.vscode/launch.json` has an "Attach to iris" `cppdbg` config pointing
+  `miDebuggerServerAddress` at `localhost:1234`, loading symbols from the local
+  `opentyrian2000.bin`, with the MIPS/n64 `setupCommands` iris's docs require
+  (`set architecture mips:isa64`, `set mips abi n64`, `set mips mask-address off`)
+  **plus `set endian big`** — IRIX/MIPS is big-endian and this is *not* in
+  `iris/HACKING.md`'s own example; without it, every register/memory value GDB
+  shows comes out byte-swapped garbage (looked like `0x4cb60188ffffffff` instead
+  of the real `0xffffffff8801b64c` in testing) even though the connection itself
+  works fine — easy to mistake for a broken stub when it's just wrong endianness.
+
+Rebuild (`make`) and redeploy to `sgi_shared/` after any source change — GDB needs
+the local `opentyrian2000.bin` used for symbols to exactly match what's actually
+running in the emulator, or line/variable info will be wrong.
+
+**Verified working**: `gdb-multiarch` attaches to a live
+`iris --config iris.toml --gdb-port 1234`, reads registers correctly (with
+`set endian big`), and `stepi` advances the PC — cross-checked against the
+emulator's own monitor console.
+
+### Known stub quirks (see `iris_kulich/bug_report.md` for the full writeup)
+
+- **Detaching freezes the guest.** Ending the VS Code debug session (or any
+  GDB `detach`) leaves the emulated CPU *stopped* — the IRIX desktop goes
+  unresponsive and looks like the emulator crashed. Resume it from the monitor
+  console: `telnet 127.0.0.1 8888`, then `start`.
+- **`status` on the monitor says `Error: CPU thread holds the executor lock`
+  while the CPU is simply running.** That's normal, not a deadlock (same for
+  `locks` showing `cpu::executor LOCKED`). Stop the CPU first if you need to
+  inspect state.
+- GDB's MIPS backend **always** uses software single-step: it reads the
+  instruction at PC, computes the next PC, plants a breakpoint there and
+  continues (no `s`/`vCont;s` packet is ever sent). So stepping depends on both
+  breakpoint matching and memory reads being exact — which is why the bugs below
+  all surfaced as "stepping does nothing".
+
+Local fixes applied to `iris` — now **committed** on the `gdb-stepping-fixes`
+branch of the `iris_kulich` fork, one commit per fix, awaiting a PR upstream
+(raw investigation log in `iris_kulich/bug_report.md`;
+`iris_kulich/pull-request_debug.md` is the upstream-ready write-up — one section per
+fix, plus the split into separate commits that `iris/README.md`'s contribution
+policy asks for, and the long-form rationale that was kept out of the source
+comments). Rebuild with `cargo build --release --bin iris --features
+rex-jit,chd` after pulling upstream changes, or these are lost:
+
+- **`mips_exec.rs` — breakpoint address aliasing (the root cause).**
+  `check_breakpoint` masked addresses with `0x1FFF_FFF8`, clearing bit 2, so
+  adjacent instructions in one doubleword compared equal — GDB's step
+  breakpoint at `PC+4` matched at `PC` and broke before the instruction ran.
+  Replaced with `bp_match_key()`, which word-aligns and folds only kseg0/kseg1
+  onto their physical address.
+- **`mips_exec.rs` — `EXEC_RETRY` now retried** in both `step_one` and
+  `run_debug_loop` (bus-busy means "nothing retired, try the same PC again",
+  per `validate.rs`'s documented contract).
+- **`mips_exec.rs` — PC breakpoints deferred while the instruction isn't
+  fetchable**, so a stop is never reported on a page the debugger can't read.
+- **`mips_exec.rs` — stale `last_bp_hit` cleared** (caused phantom `SIGTRAP`s).
+- **`gdb_stub.rs` — failed memory reads return an RSP error** instead of zeros
+  (GDB used to decode the zeros as a valid `nop` and step from fabricated code).
+
+## Known runtime risks (see PORTING.md §6)
+
+Still open:
+
+- Endianness bugs in any data-reading code path that bypasses SDL's byte-swap helpers.
+- X11 is `dlopen`'d at runtime, not link-time bound — a missing/renamed `.so` on the
+  target fails at first use, not at link time.
+- `compat/sgi_compat.h`'s prototypes are hand-written; an ABI mismatch would show up
+  as a segfault inside `snprintf`/`vsnprintf`/`round`/`roundf`.
+
+Closed:
+
+- ~~Software-renderer performance~~ — confirmed slow, and dealt with: render at
+  320×200 and let iris magnify (32.4 fps vs ~18 with the in-game `2x` scaler).
+  See the config table above.
+- ~~dmedia (HAL2) audio wiring unverified~~ — works (driver `AL`, 11025 Hz / 1024
+  samples / 1 ch / 16-bit). It produced two real bugs, both fixed: the OPL2
+  livelock (below) and `SDL_GetTicks()` on a wrapping clock (PORTING.md Bug #8),
+  the latter being the cause of every unexplained freeze in this port.

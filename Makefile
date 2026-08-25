@@ -1,0 +1,363 @@
+# Makefile — Stage 2: cross-compile OpenTyrian2000 for SGI (IRIX 6.5, N32 ABI).
+#
+# Prerequisite: run ./build-sdl2.sh first so that $(SDL2_STAGE) contains a
+# cross-built libSDL2.a + headers.
+#
+# Modelled on Develop/test/Makefile (the proven N32 + X11 cross-build), extended
+# to compile the whole game and link it against the freshly built IRIX SDL2.
+
+# --- Paths (kept in sync with cross-env.sh) ----------------------------------
+SGI_ROOT     = /media/kulich/data/Emulation/SGI
+PROJECT_ROOT = $(SGI_ROOT)/Game/opentyrian-sgi
+TOOL         = $(SGI_ROOT)/SGI_GCC/irix-gcc/irix-gcc65n32-cross
+SYSROOT      = $(TOOL)/sysroot/usr
+CROSS        = $(TOOL)/bin/mips-sgi-irix6n32-
+CC           = $(CROSS)gcc
+OBJDUMP      = $(CROSS)objdump
+
+# lib/   -> final build artifacts (staged SDL2 + SDL2_net from Stage 1/1b)
+# build/ -> all intermediate/auxiliary build trees (never a final deliverable)
+# data/  -> game data files staged on the host
+SDL2_STAGE = $(PROJECT_ROOT)/lib
+BUILD_ROOT = $(PROJECT_ROOT)/build
+DATA_DIR   = $(PROJECT_ROOT)/data
+
+# --- Game source tree --------------------------------------------------------
+# Self-contained: the game source lives inside this project, not in a sibling
+# Game/opentyrian2000-master directory.
+# To build the ESP-variant gameplay sources instead, override on the command line:
+#   make GAME_SRC=$(SGI_ROOT)/Game/opentyrian2000-master-esp/components/OpenTyrian
+# (see PORTING.md for the caveats: esp-idf #ifdefs and SDL3_net must be excluded.)
+GAME_SRC  ?= $(PROJECT_ROOT)/opentyrian2000-master/src
+
+TARGET     = opentyrian2000.bin
+OBJDIR     = $(BUILD_ROOT)/obj
+
+# Where the game will look for its data files on the IRIX side, and where
+# `make deploy` tells you to copy them to. (Host-side copy of the same data files
+# lives in $(DEPLOY_DATA_DIR), see the deployment section below.)
+TYRIAN_DIR ?= /usr/local/share/games/opentyrian2000
+
+# Network multiplayer (SDL2_net). Build it first with ./build-sdl2_net.sh.
+# Set WITH_NETWORK=0 to build a single-player-only binary.
+WITH_NETWORK ?= 1
+
+# Where opentyrian.cfg / tyrian.cfg / tyrian.sav / demos are read and written.
+#   1 (default) = the directory the game is started from
+#   0           = stock $XDG_CONFIG_HOME/$HOME behaviour
+# Implemented in compat/sgi_compat.h, see the comment there for why.
+CONFIG_IN_CWD ?= 1
+
+# Print the detected graphics mode (depth, colour count, scaler) at startup.
+# Implemented in compat/sgi_sdl_hooks.c, hooked in via compat/sgi_compat.h.
+VIDEO_INFO ?= 1
+
+# Create the render texture in the window's own pixel format instead of the
+# hardcoded RGB888 in video.c's init_texture(). IRIX's 24-bit visual is BGR888,
+# so the stock choice costs a per-pixel channel swap in every SDL_RenderCopy().
+NATIVE_TEX_FORMAT ?= 1
+
+# Audio output rate in Hz. loudness.c asks for 44100, and opl.c's OPL2 emulator
+# synthesises every sample of it in the audio callback -- far more than the
+# emulated Indy can do in real time (it starved the main thread until nothing
+# was drawn at all). 0 leaves the rate alone and only reports it; 44100 is
+# upstream's value. Implemented in compat/sgi_sdl_hooks.c.
+AUDIO_RATE ?= 11025
+
+# Skip the full-window SDL_RenderClear() in scale_and_flip() when the picture
+# already covers every pixel (Center mode, window == scaler size). Saves a
+# width*height*4 byte fill per frame. Implemented in compat/sgi_sdl_hooks.c.
+SKIP_REDUNDANT_CLEAR ?= 1
+
+# Frame rate counter: report fps to stderr every this many milliseconds.
+# 0 disables it entirely. Implemented in compat/sgi_sdl_hooks.c.
+FPS_COUNTER ?= 2000
+
+# --- Sources / objects -------------------------------------------------------
+SRCS  = $(wildcard $(GAME_SRC)/*.c)
+OBJS  = $(patsubst $(GAME_SRC)/%.c,$(OBJDIR)/%.o,$(SRCS))
+
+# Port add-ons that are real translation units rather than header shims. They
+# are compiled without the -include of sgi_compat.h (they must see the genuine
+# SDL entry points they wrap) but with -I$(GAME_SRC) so they can read the game's
+# own externs.
+COMPAT_SRCS = $(PROJECT_ROOT)/compat/sgi_sdl_hooks.c
+
+# Replace video_scale.c's nn_32() with the MIPS-tuned one in
+# compat/sgi_video_scale.c (paired 64-bit stores, palette lookup hoisted out of
+# the replication loop, both output rows written in one pass). In-guest
+# profiling put stock nn_32 at 44% of gameplay instructions with the 2x scaler.
+#
+# The redirect is a function-like macro, so it rewrites video_scale.c's forward
+# declaration and definition of nn_32 (both have a parameter list) but leaves
+# the bare `nn_32` tokens in its scalers[] table alone -- so the table binds to
+# the replacement and opentyrian2000-master/src stays untouched.
+FAST_NN_SCALER ?= 1
+ifeq ($(FAST_NN_SCALER),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_video_scale.c
+# The stock routine survives compilation under its new name and is then
+# unreferenced; that is the intended outcome, not an oversight worth a warning.
+$(OBJDIR)/video_scale.o: CPPFLAGS += -D'nn_32(a,b)=sgi_stock_nn_32(a,b)'
+$(OBJDIR)/video_scale.o: CFLAGS   += -Wno-unused-function
+endif
+
+COMPAT_OBJS = $(patsubst $(PROJECT_ROOT)/compat/%.c,$(OBJDIR)/compat_%.o,$(COMPAT_SRCS))
+
+# --- Flags -------------------------------------------------------------------
+ABIFLAGS   = -mabi=n32
+SDL_CFLAGS = -I$(SDL2_STAGE)/include -I$(SDL2_STAGE)/include/SDL2 -D_REENTRANT
+
+# -include'd into every translation unit: the sysroot's stdio.h declares no
+# snprintf/vsnprintf at all (symbols exist in libc.so, prototype is just
+# missing). See compat/sgi_compat.h for details.
+COMPAT_INC = -include $(PROJECT_ROOT)/compat/sgi_compat.h
+
+CPPFLAGS   = -DTARGET_UNIX \
+             -DTYRIAN_DIR='"$(TYRIAN_DIR)"' \
+             -DNDEBUG \
+             -I$(SYSROOT)/include \
+             $(SDL_CFLAGS) \
+             $(COMPAT_INC)
+
+ifeq ($(CONFIG_IN_CWD),1)
+CPPFLAGS  += -DSGI_CONFIG_IN_CWD
+endif
+
+ifeq ($(VIDEO_INFO),1)
+CPPFLAGS  += -DSGI_VIDEO_INFO
+endif
+
+ifeq ($(NATIVE_TEX_FORMAT),1)
+CPPFLAGS  += -DSGI_NATIVE_TEX_FORMAT
+endif
+
+CPPFLAGS  += -DSGI_AUDIO_RATE=$(AUDIO_RATE)
+
+ifeq ($(SKIP_REDUNDANT_CLEAR),1)
+CPPFLAGS  += -DSGI_SKIP_REDUNDANT_CLEAR
+endif
+
+ifneq ($(FPS_COUNTER),0)
+CPPFLAGS  += -DSGI_FPS_COUNTER=$(FPS_COUNTER)
+endif
+
+# Declares the replacement scaler for the scalers[] table's bare `nn_32` tokens,
+# which the -D redirect above deliberately does not rewrite. See the
+# FAST_NN_SCALER block near COMPAT_SRCS and compat/sgi_compat.h.
+ifeq ($(FAST_NN_SCALER),1)
+CPPFLAGS  += -DSGI_FAST_NN_SCALER
+endif
+
+# Same flags, minus the force-included compat header (see COMPAT_SRCS).
+COMPAT_CPPFLAGS = $(filter-out $(COMPAT_INC),$(CPPFLAGS)) -I$(GAME_SRC)
+
+ifeq ($(WITH_NETWORK),1)
+CPPFLAGS  += -DWITH_NETWORK
+# libSDL2_net is static and calls into IRIX sockets -> -lsocket -lnsl
+NET_LIBS   = -lSDL2_net -lsocket -lnsl
+endif
+
+CFLAGS     = $(ABIFLAGS) -std=iso9899:1999 -O2 -g \
+             -Wall -Wextra \
+             -Wno-format-truncation -Wno-missing-field-initializers
+
+# --- Deployment (host side) --------------------------------------------------
+# `make deploy` builds, then stages everything the target Indy needs. Layout:
+#   $(DEPLOY_TARGET_DIR)/opentyrian2000.bin   the game
+#   $(DEPLOY_TARGET_DIR)/opentyrian.cfg       active config (from $(DEPLOY_CFG))
+#   $(DEPLOY_TARGET_DIR)/config/              all config variants, for A/B testing
+#   $(DEPLOY_TARGET_DIR)/data/                game data files, flat
+# opentyrian2000.lst is deliberately not deployed: 38 MB of host-side disassembly
+# that is of no use inside IRIX.
+#
+# Staged inside the project rather than inside the emulator's machine directory:
+# the emulator is only one of the ways to reach a target (the real Indy being the
+# other), so the deliverables belong with the project that builds them. Point
+# whatever transport is in use at this directory -- for iris, set
+#   shared_dir = "<project>/build"
+# in the machine's iris.toml, which then makes it /shared/deploy in the guest and
+# matches DEPLOY_GUEST_DIR below. `make clean` leaves this alone.
+DEPLOY_TARGET_DIR ?= $(BUILD_ROOT)/deploy
+
+# The same directory as seen from inside IRIX, i.e. the NFS mount point plus
+# whatever part of DEPLOY_TARGET_DIR lies below the exported shared_dir. Used
+# only for the copy-paste instructions `make deploy` prints at the end.
+DEPLOY_GUEST_DIR ?= /shared/$(notdir $(DEPLOY_TARGET_DIR))
+
+# Which staged data set to ship. Must be the *Tyrian 2000* files -- a Tyrian 2.1
+# set has only 29 entries in tyrian.snd where the game expects SFX_COUNT 31, and
+# aborts at startup with "Unexpected data was read from a file."
+DEPLOY_DATA_DIR ?= $(DATA_DIR)/tyrian2000
+
+# Which config/*.cfg lands as the active opentyrian.cfg (config is read from the
+# directory the game is started from -- see CONFIG_IN_CWD above).
+#
+# Default is A (no scaler, 320x200). Measured on the emulated Indy: A holds 32.4
+# fps against the game's own 34.8 fps target, while B's 2x scaler drops to ~18.
+# To get a 640x400 picture, do the magnifying in the emulator instead -- it is
+# free for the guest and pixel-exact. In the machine's iris.toml:
+#     scale = 2
+#     [graphics]
+#     resolution = "1024x768"
+# The 1024x768 mode is not cosmetic: iris only uses its unfiltered integer
+# texelFetch shader at exactly 1x and 2x, and a 2x window for the Indy's default
+# 1280x1024 desktop needs 2*(1024+16) = 2080 px of host display height.
+DEPLOY_CFG ?= $(PROJECT_ROOT)/config/opentyrian-B-2x-center.cfg
+
+# Static SDL2 must be followed by every library it depends on, in order:
+#   dmedia audio -> -laudio -ldmedia ; x11 video -> -lX11 -lXext ; threads -> -lpthread
+LDFLAGS    = $(ABIFLAGS) -L$(SDL2_STAGE)/lib -L$(SYSROOT)/lib32
+# SDL2_net must precede SDL2 (it uses SDL_malloc/SDL_GetError from it).
+LDLIBS     = $(NET_LIBS) -lSDL2 -lX11 -lXext -laudio -ldmedia -lpthread -lm
+
+# -----------------------------------------------------------------------------
+.PHONY: all clean check-sdl2 deploy sgi_deploy
+
+all: check-sdl2 $(TARGET)
+
+check-sdl2:
+	@test -f "$(SDL2_STAGE)/lib/libSDL2.a" || { \
+	  echo "ERROR: $(SDL2_STAGE)/lib/libSDL2.a not found."; \
+	  echo "       Run ./build-sdl2.sh first (Stage 1)."; exit 1; }
+ifeq ($(WITH_NETWORK),1)
+	@test -f "$(SDL2_STAGE)/lib/libSDL2_net.a" || { \
+	  echo "ERROR: $(SDL2_STAGE)/lib/libSDL2_net.a not found."; \
+	  echo "       Run ./build-sdl2_net.sh (Stage 1b), or build with WITH_NETWORK=0."; exit 1; }
+endif
+
+# Link against the Stage 1/1b archives *by dependency*, not just by -l.
+#
+# libSDL2.a is statically linked in, so a rebuilt SDL2 changes this binary --
+# but make cannot know that from `-lSDL2` alone. Without these prerequisites,
+# re-running build-sdl2.sh and then `make` leaves the old binary in place,
+# because no .o got newer: the fix appears to have been built and deployed while
+# the running binary still contains the old SDL. Third variant of this trap in
+# this project (see also the .build-flags stamp below), and the most misleading,
+# since Stage 1 takes minutes and looks like it did something.
+SDL2_LINK_LIBS = $(SDL2_STAGE)/lib/libSDL2.a
+ifeq ($(WITH_NETWORK),1)
+SDL2_LINK_LIBS += $(SDL2_STAGE)/lib/libSDL2_net.a
+endif
+
+$(TARGET): $(OBJS) $(COMPAT_OBJS) $(SDL2_LINK_LIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(COMPAT_OBJS) $(LDLIBS)
+	$(OBJDUMP) -D $@ > opentyrian2000.lst
+
+# Objects depend on the exact flags they were compiled with.
+#
+# Every knob in this file is a -D, and make tracks files, not flags. Depending on
+# the Makefile alone is not enough, because knobs are normally toggled on the
+# command line (`make FAST_NN_SCALER=0`), which modifies no file at all -- make
+# then relinks objects built with the *previous* flags and the change silently
+# does nothing. That failure mode has already cost two debugging rounds here, and
+# it is particularly nasty because the build succeeds and the binary looks fine.
+#
+# So: record the flags in a stamp file, rewritten only when they actually differ,
+# and hang every object off it.
+FLAGS_STAMP = $(OBJDIR)/.build-flags
+
+.PHONY: flags-check
+flags-check:
+	@mkdir -p $(OBJDIR)
+	@echo '$(CPPFLAGS) | $(CFLAGS) | $(COMPAT_CPPFLAGS)' > $(FLAGS_STAMP).new
+	@if cmp -s $(FLAGS_STAMP).new $(FLAGS_STAMP); then \
+	  rm -f $(FLAGS_STAMP).new; \
+	else \
+	  mv $(FLAGS_STAMP).new $(FLAGS_STAMP); \
+	  echo "build flags changed -- rebuilding all objects"; \
+	fi
+
+$(FLAGS_STAMP): flags-check ;
+
+$(OBJDIR)/%.o: $(GAME_SRC)/%.c $(PROJECT_ROOT)/Makefile $(FLAGS_STAMP)
+	@mkdir -p $(OBJDIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/compat_%.o: $(PROJECT_ROOT)/compat/%.c $(PROJECT_ROOT)/Makefile $(FLAGS_STAMP)
+	@mkdir -p $(OBJDIR)
+	$(CC) $(COMPAT_CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+deploy: all
+	@test -d "$(DEPLOY_DATA_DIR)" || { \
+	  echo "ERROR: DEPLOY_DATA_DIR does not exist: $(DEPLOY_DATA_DIR)"; exit 1; }
+	@test -f "$(DEPLOY_DATA_DIR)/tyrian1.lvl" || { \
+	  echo "ERROR: no tyrian1.lvl in $(DEPLOY_DATA_DIR) -- not a Tyrian data directory."; exit 1; }
+	@test -f "$(DEPLOY_DATA_DIR)/tyrian5.lvl" || { \
+	  echo "ERROR: no tyrian5.lvl in $(DEPLOY_DATA_DIR) -- that is a Tyrian 2.1 data set."; \
+	  echo "       OpenTyrian2000 needs the Tyrian 2000 files (5 episodes, 31 sound"; \
+	  echo "       effects) or it dies at startup in loadSndFile()."; exit 1; }
+	@test -f "$(DEPLOY_CFG)" || { \
+	  echo "ERROR: DEPLOY_CFG does not exist: $(DEPLOY_CFG)"; exit 1; }
+	@$(CROSS)readelf -h $(TARGET) | grep -q "big endian" || { \
+	  echo "ERROR: $(TARGET) is not a big-endian ELF -- built with the wrong toolchain?"; exit 1; }
+	mkdir -p "$(DEPLOY_TARGET_DIR)/data" "$(DEPLOY_TARGET_DIR)/config"
+	cp -f "$(TARGET)" "$(DEPLOY_TARGET_DIR)/"
+	cp -f "$(DEPLOY_CFG)" "$(DEPLOY_TARGET_DIR)/opentyrian.cfg"
+	cp -Rf "$(PROJECT_ROOT)/config/." "$(DEPLOY_TARGET_DIR)/config/"
+	cp -Rf "$(DEPLOY_DATA_DIR)/." "$(DEPLOY_TARGET_DIR)/data/"
+	@echo
+	@echo "Deployed to $(DEPLOY_TARGET_DIR):"
+	@echo "  opentyrian2000.bin  $$(du -h "$(TARGET)" | cut -f1)"
+	@echo "  opentyrian.cfg      $$(basename "$(DEPLOY_CFG)")"
+	@echo "  config/             $$(ls -1 "$(DEPLOY_TARGET_DIR)/config" | wc -l) file(s)"
+	@echo "  data/               $$(ls -1 "$(DEPLOY_TARGET_DIR)/data" | wc -l) file(s), $$(du -sh "$(DEPLOY_TARGET_DIR)/data" | cut -f1)"
+	@# Skipped when sgi_deploy is what was asked for: it copies this tree
+	@# somewhere else and prints its own, correct, guest paths. Two conflicting
+	@# sets of instructions in one run is worse than none.
+	@case " $(MAKECMDGOALS) " in \
+	  *" sgi_deploy "*) ;; \
+	  *) echo; \
+	     echo "Then inside IRIX:"; \
+	     echo "  mkdir -p /shared && mount 192.168.0.1:/ /shared"; \
+	     echo "  mkdir -p $(TYRIAN_DIR)"; \
+	     echo "  cp $(DEPLOY_GUEST_DIR)/opentyrian2000.bin $(DEPLOY_GUEST_DIR)/opentyrian.cfg $(DEPLOY_GUEST_DIR)/data/* $(TYRIAN_DIR)/"; \
+	     echo "  cd $(TYRIAN_DIR) && chmod +x opentyrian2000.bin && ./opentyrian2000.bin";; \
+	esac
+
+# Push the staged tree on to the iris emulator's NFS share.
+#
+# Split from `deploy` on purpose: staging into build/deploy/ is transport- and
+# target-agnostic (the real Indy is reached some other way entirely), so it must
+# not require the emulator to be set up. This target is the emulator-specific
+# half. The alternative is to point iris's own shared_dir at build/ and skip this
+# step -- see CLAUDE.md "Deploying and running".
+#
+# Copies rather than mirrors: anything else already in SGI_DEPLOY_DIR is left
+# alone, since it is not this Makefile's to delete. Stale files there are
+# reported instead.
+SGI_DEPLOY_DIR ?= /media/kulich/data/Emulation/SGI/SGI_Emu/sgi_irix_machine/host_shared/opentyrian
+
+sgi_deploy: deploy
+	@test -d "$(dir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))" || { \
+	  echo "ERROR: the parent of SGI_DEPLOY_DIR does not exist:"; \
+	  echo "         $(SGI_DEPLOY_DIR)"; \
+	  echo "       That is usually a typo, or the emulator's machine directory moved."; \
+	  echo "       Override with: make sgi_deploy SGI_DEPLOY_DIR=/path/to/host_shared/..."; \
+	  exit 1; }
+	mkdir -p "$(SGI_DEPLOY_DIR)"
+	cp -Rf "$(DEPLOY_TARGET_DIR)/." "$(SGI_DEPLOY_DIR)/"
+	@echo
+	@echo "Copied $(DEPLOY_TARGET_DIR)"
+	@echo "    -> $(SGI_DEPLOY_DIR)"
+	@echo "  opentyrian2000.bin  $$(du -h "$(SGI_DEPLOY_DIR)/opentyrian2000.bin" | cut -f1)"
+	@echo "  opentyrian.cfg      $$(basename "$(DEPLOY_CFG)")"
+	@echo "  config/             $$(ls -1 "$(SGI_DEPLOY_DIR)/config" | wc -l) file(s)"
+	@echo "  data/               $$(ls -1 "$(SGI_DEPLOY_DIR)/data" | wc -l) file(s)"
+	@stale=$$(cd "$(SGI_DEPLOY_DIR)" && ls -1 2>/dev/null | while read f; do \
+	    test -e "$(DEPLOY_TARGET_DIR)/$$f" || echo "    $$f"; done); \
+	  if [ -n "$$stale" ]; then \
+	    echo; echo "  Not from this build, left untouched:"; echo "$$stale"; fi
+	@echo
+	@echo "Then inside IRIX:"
+	@echo "  mkdir -p /shared && mount 192.168.0.1:/ /shared"
+	@echo "  mkdir -p $(TYRIAN_DIR)"
+	@echo "  cp /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/opentyrian2000.bin \\"
+	@echo "     /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/opentyrian.cfg \\"
+	@echo "     /shared/$(notdir $(patsubst %/,%,$(SGI_DEPLOY_DIR)))/data/* $(TYRIAN_DIR)/"
+	@echo "  cd $(TYRIAN_DIR) && chmod +x opentyrian2000.bin && ./opentyrian2000.bin"
+
+# Deliberately does not touch $(DEPLOY_TARGET_DIR): a deployed tree is the thing
+# the guest (or the real Indy) is currently running from, and blowing it away as
+# a side effect of rebuilding would be a nasty surprise. Remove it by hand.
+clean:
+	rm -rf $(OBJDIR) $(TARGET) opentyrian2000.lst
