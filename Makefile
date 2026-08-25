@@ -374,14 +374,21 @@ sgi_deploy: deploy
 clean:
 	rm -rf $(OBJDIR) $(TARGET) opentyrian2000.lst
 
-# --- SDL2 patch series (generated) -------------------------------------------
-# Regenerate patches/sdl2-irix/ from the submodule's branch.
+# --- SDL2 patch series (generated on demand, NOT committed) -------------------
+# Write patches/sdl2-irix/ from the submodule's branch. The output is
+# gitignored: run this when you actually need the files, e.g. to send A2/A4/A5
+# upstream.
 #
 # Note the direction: these patches are an OUTPUT, never an input. Nothing
 # applies them -- the submodule already carries the changes as commits, and
-# `git rebase` is what moves them onto a newer upstream. They exist to be read
-# in review and to be sent upstream, since `git format-patch` output is exactly
-# the format for that.
+# `git rebase` is what moves them onto a newer upstream. Deleting the output
+# directory affects neither the build nor a rebase.
+#
+# They are deliberately not committed. A generated artefact checked into a
+# repository goes stale the first time someone commits to the submodule and
+# forgets to regenerate -- which is the exact flaw that made SDL-CHANGES.md's
+# hand-written grep checklist untrustworthy. Better to have no copy than a
+# copy that quietly disagrees with the submodule.
 #
 # A2, A4 and A5 are generic X11 backend bugs and are the upstream candidates;
 # B (diagnostics) sits at the tip so it can be left out in one step, and C1/C2

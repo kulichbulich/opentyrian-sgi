@@ -101,7 +101,7 @@ a commituje.
 
 Commit hlavního repa jednoznačně určuje, která verze SDL vyrobila kterou
 binárku. To je bisektovatelné. U patchů je ten vztah jen nepřímý, přes obsah
-souborů v `patches/`.
+souborů v adresáři s patchi — a ten se může s realitou rozejít.
 
 ---
 
@@ -137,23 +137,34 @@ cherry-pickne jen ta obecná část.
 
 ## 5. Patche obrátit: výstup, ne vstup
 
-Patche se nezahazují — jen se generují **z** forku, místo aby se aplikovaly
-**do** buildu:
+Patche se generují **z** forku, místo aby se aplikovaly **do** buildu:
 
 ```make
 sdl-patches:
 	git -C external/sdl2-irix format-patch \
-	    upstream/master..irix-opentyrian -o ../../patches/sdl2-irix/
+	    upstream/main..irix-opentyrian -o ../../patches/sdl2-irix/
 ```
 
-Adresář `patches/` se commitne do hlavního repa jako čitelný záznam změn
-a jako podklad pro upstream.
+`SDL-CHANGES.md` označuje A2, A4 a A5 za obecné chyby X11 backendu, nikoli
+IRIX-specifické, a za kandidáty na odeslání upstreamu. Výstup
+`git format-patch` je přesně formát, který se pro to posílá. Když platí „jeden
+commit = jedna oprava, A-číslo v předmětu", mapuje se výsledek 1:1 na tabulku
+v `SDL-CHANGES.md`.
 
-Tohle není jen kosmetika. `SDL-CHANGES.md` označuje A2, A4 a A5 za obecné chyby
-X11 backendu, nikoli IRIX-specifické, a za kandidáty na odeslání upstreamu.
-Výstup `git format-patch` je přesně formát, který se pro to posílá. Když bude
-platit „jeden commit = jedna oprava, A-číslo v předmětu", mapuje se výsledek
-1:1 na tabulku v `SDL-CHANGES.md`.
+**Výstup se ale necommituje** — dřívější verze tohoto dokumentu tvrdila opak
+a byla vedle. Pro build ani pro rebase nejsou patche potřeba k ničemu: nic je
+nečte a submodul nese změny jako commity. Zbývalo by jim jediné, co se nedá
+vyrobit na požádání — přežít, kdyby fork na cizím serveru zmizel. Proti tomu
+stojí, že **commitnutý generovaný artefakt tiše zestárne**: stačí jeden commit
+do submodulu bez `make sdl-patches` a `patches/` začne lhát.
+
+To je přesně ta vada, kvůli které je nedůvěryhodná sekce E v
+`SDL-CHANGES.md` — ručně udržovaný seznam greppů, který se rozejde se
+skutečností. Zavést ji znovu v jiné podobě by bylo pokrytecké. Lepší žádná
+kopie než kopie, která nenápadně nesouhlasí se submodulem.
+
+Adresář je proto v `.gitignore` a cíl se pouští, až když jsou soubory
+opravdu potřeba.
 
 ---
 
@@ -218,12 +229,11 @@ zdarma), nebo poslat výstup `format-patch` přes issue.
 
 ```
 opentyrian-sgi/                  # hranice git repa je tady, ne v SGI/
-├── .gitignore                   # lib/ build/ *.bin *.lst
+├── .gitignore                   # lib/ build/ patches/ *.bin *.lst
 ├── .gitmodules
 ├── external/
-│   └── sdl2-irix/               # submodul -> fork, větev irix-opentyrian
-├── patches/
-│   └── sdl2-irix/               # GENEROVANÉ, dokumentace + upstream
+│   ├── sdl2-irix/               # submodul -> fork, větev irix-opentyrian
+│   └── sdl2_net/                # vendorováno, zmrazeno (viz PROVENANCE.md)
 ├── opentyrian2000-master/src/   # vendorováno, bez build/ a obj/
 ├── compat/                      # beze změny
 ├── config/  doc/  tools/  data/ # beze změny
@@ -231,6 +241,9 @@ opentyrian-sgi/                  # hranice git repa je tady, ne v SGI/
 ├── build-sdl2.sh                # zdroj z external/, sed patche pryč
 ├── build-sdl2_net.sh
 └── Makefile
+
+(patches/ je gitignorovaný výstup `make sdl-patches`, ne součást repa —
+viz §5)
 ```
 
 Hranice repa je na úrovni projektu, ne `SGI/`. Projekt je záměrně
@@ -273,7 +286,8 @@ a šel zahodit.
    a `cross-env.sh`.
 7. **Ověřit build** všech tří stupňů a porovnat `md5sum` binárky
    s předchozí — musí sedět, protože se nemění nic ve zdrojácích.
-8. **Cíl `sdl-patches`** a první vygenerovaný `patches/`.
+8. **Cíl `sdl-patches`** — generuje se na požádání, výstup se necommituje
+   (§5).
 
 Krok 7 je podstatný: celá tahle změna je čistě organizační a **nesmí změnit
 výslednou binárku**. Když se md5 rozejde, něco se cestou ztratilo.

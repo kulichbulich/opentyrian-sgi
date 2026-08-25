@@ -12,6 +12,11 @@
 /opentyrian2000.bin
 /opentyrian2000.lst
 
+# `make sdl-patches` output. Generated on demand from the submodule, never
+# committed: the submodule is the record, and a checked-in copy would go stale
+# the first time someone commits there and forgets to regenerate.
+/patches/
+
 # Per-machine tool permissions: absolute paths that differ per checkout.
 # .claude/settings.json is shared; the .local.json beside it is not.
 /.claude/settings.local.json
