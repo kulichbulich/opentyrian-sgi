@@ -8,9 +8,11 @@
 # because the guest may be running from it, not because it is a source.
 /build/
 
-# Stage 2 deliverables.
+# Stage 2 deliverables, both build types (see BUILD_TYPE in the Makefile).
 /opentyrian2000.bin
 /opentyrian2000.lst
+/opentyrian2000-debug.bin
+/opentyrian2000-debug.lst
 
 # `make sdl-patches` output. Generated on demand from the submodule, never
 # committed: the submodule is the record, and a checked-in copy would go stale
