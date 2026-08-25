@@ -696,6 +696,10 @@ void sgi_render_present(SDL_Renderer *renderer)
 	(void)0;
 }
 #else
+	/* Compiled in, but silent unless asked for on the command line. */
+	if (!sgi_fps_enabled())
+		return;
+
 	static Uint32 first_ticks = 0;
 	static Uint32 interval_ticks = 0;
 	static unsigned long interval_frames = 0;

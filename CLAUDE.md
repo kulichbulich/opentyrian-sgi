@@ -82,9 +82,12 @@ submodule is missing, rather than dying somewhere inside `tar`.
   upstream, instead of the window's own format. Default (`=1`) avoids a per-pixel
   channel swap on IRIX's BGR888 visual; see "Graphics mode report" below.
 - `make FPS_COUNTER=0` — leave out the frame rate counter. Default (`=2000`) is the
-  reporting interval in milliseconds; see "Measuring frame rate" below. Its output,
-  like every other `video:`/`audio:`/`sgi:` line, goes to **stdout** so that
-  `./opentyrian2000.bin > dump.log` captures a session.
+  reporting interval in milliseconds. **Compiled in but silent: it reports only
+  when the game is run with `--fps`** (or a bare `fps`), because a line every two
+  seconds forever is what you want while measuring and noise while playing. Its
+  output, like every other `video:`/`audio:`/`sgi:` line, goes to **stdout** so that
+  `./opentyrian2000.bin --fps > dump.log` captures a session; see "Measuring frame
+  rate" below.
 - `make GL_ZOOM=0` — drop the IRIS GL hardware-zoom path. Default (`=1`) lets the
   graphics hardware do the 2x/4x pixel replication instead of the CPU: measured
   on an O2, 2x went 22.9 → 9.1 ms/frame and 4x went 106.0 → 20.4 ms/frame.
@@ -1006,17 +1009,37 @@ build/obj/video.o` should show `U sgi_show_window_verbose`,
 ## Measuring frame rate
 
 `FPS_COUNTER` (default: every 2000 ms) wraps `scale_and_flip()`'s
-`SDL_RenderPresent()` and reports to **stdout**:
+`SDL_RenderPresent()` and reports to **stdout** — but only when asked:
 
+```sh
+./opentyrian2000.bin --fps        # or: ./opentyrian2000.bin fps
+```
 ```
 fps: 31.4  (avg 29.8 over 1204 frames)
 ```
+
+**`--fps` is added without touching `params.c`.** Its option table is a
+`const Options options[]` *local to `JE_paramCheck()`*, so nothing can reach it
+— the same dead end as the Setup menu. `JE_paramCheck()` itself is a function
+with a parameter list, so the `nn_32` redirect applies:
+`-D'JE_paramCheck(a,b)=sgi_stock_param_check(a,b)'` on `params.o` renames its
+definition and the declaration it picks up from `params.h`, while `opentyr.c`
+— built without that `-D` — still calls `JE_paramCheck` and lands in
+`compat/sgi_args.c`. That takes the port's own options out of `argv` and hands
+the rest to the game's parser, which never learns they were there. Rewriting
+`argv` in place is safe: `parse_args()` already permutes it.
+
+`-h` prints the port's extra options in a labelled block *before* upstream's
+usage, because the game's help handler ends in `exit(0)` and there is no
+"after". `-fps` is deliberately rejected: the game's short options are single
+letters, so it would read as `-f -p -s`, and silently disabling sound while
+enabling something else is worse than an error.
 
 **Every diagnostic this port emits goes to stdout, flushed per line**, so a run
 on a machine you are not sitting at can simply be redirected:
 
 ```sh
-./opentyrian2000.bin > dump.log
+./opentyrian2000.bin --fps > dump.log 2>&1
 ```
 
 That is `sgi_report()` in `compat/sgi_sdl_hooks.c` — the `video:`, `audio:` and

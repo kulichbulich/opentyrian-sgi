@@ -72,6 +72,17 @@ int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
 void sgi_unlock_texture(SDL_Texture *texture);
 
 /*
+ * Was --fps (or a bare `fps`) on the command line?
+ *
+ * The frame counter is compiled in by default but silent until asked for: a
+ * line every SGI_FPS_COUNTER milliseconds is exactly what you want when
+ * measuring and exactly what you do not want when playing. Set in
+ * compat/sgi_args.c, which strips the option before the game's own parser sees
+ * it; read by the SDL_RenderPresent wrapper.
+ */
+SDL_bool sgi_fps_enabled(void);
+
+/*
  * Hardware pixel replication via IRIS GL, the rung above the direct-surface
  * path. compat/sgi_glzoom.c has the measurements and the reasoning; what
  * matters to callers is the shape:

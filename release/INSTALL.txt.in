@@ -74,10 +74,10 @@ size. Copy one over opentyrian.cfg:
 
 Setup -> Graphics has two settings, Display and Scaler.
 
-Scaler offers those four factors and nothing else; 2x is the default. Upstream also ships Scale2x, Scale3x and hqNx, which interpolate
-colours. They are left out because that is meaningless on an indexed display,
-and because on a truecolor one it turns off the hardware zoom -- worth 4x at
-1280x800.
+Scaler offers those four factors and nothing else; 2x is the default. Upstream
+also ships Scale2x, Scale3x and hqNx, which interpolate colours. They are left
+out because that is meaningless on an indexed display, and because on a
+truecolor one it turns off the hardware zoom -- worth 4x at 1280x800.
 
 Display switches between a window and fullscreen. In fullscreen the picture
 keeps whatever size the scaler gives it and is centred on black, so 4x fills far
@@ -98,7 +98,11 @@ reinstalls.
 Command-line flags worth knowing:
 
     ./opentyrian2000.bin -s     no sound at all
+    ./opentyrian2000.bin --fps  report the frame rate to stdout
     ./opentyrian2000.bin -h     list every option
+
+Everything this port prints goes to stdout, so a whole session can be captured
+with  ./opentyrian2000.bin --fps > dump.log 2>&1
 
 Music is synthesised by an emulated OPL2 chip, which is the single most expensive
 thing the game does. If everything runs but feels sluggish, turning music off in
