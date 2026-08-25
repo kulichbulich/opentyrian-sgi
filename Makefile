@@ -111,6 +111,13 @@ SKIP_REDUNDANT_CLEAR ?= 1
 # 0 disables it entirely. Implemented in compat/sgi_sdl_hooks.c.
 FPS_COUNTER ?= 2000
 
+# Frame rate ceiling, in fps. The game's own Game Speed setting otherwise tops
+# out at Pentium Hyper's 48.6 fps; this pins the fast modes to MAX_FPS instead
+# and slows any mode that would exceed it. Because Tyrian drives gameplay off
+# the same clock, this speeds the fastest mode UP -- see compat/sgi_timing.c.
+# 0 restores the game's stock speeds.
+MAX_FPS ?= 60
+
 # Print the port version, build type and SDL revision at startup, right after
 # the game's own welcome banner. Implemented in compat/sgi_version.c, which
 # wraps the single SDL_Init() call in opentyr.c. 0 leaves both out.
@@ -149,6 +156,17 @@ COMPAT_SRCS = $(PROJECT_ROOT)/compat/sgi_sdl_hooks.c
 # export. Unconditional: there is no knob, because a build without it is a build
 # that dies on the deployment machine. See compat/sgi_libc.c.
 COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_libc.c
+
+# Frame rate ceiling. Same redirect shape as FAST_NN_SCALER below and for the
+# same reason: setDelaySpeed() is defined in the game's own sources, so the
+# definition has to be renamed while every call goes to the wrapper. The macro
+# in compat/sgi_compat.h is guarded on this -D not already being set, which is
+# what keeps nortsong.c -- the one TU that sees both -- from getting two
+# conflicting definitions of the name.
+ifneq ($(MAX_FPS),0)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_timing.c
+$(OBJDIR)/nortsong.o: CPPFLAGS += -D'setDelaySpeed(s)=sgi_stock_set_delay_speed(s)'
+endif
 
 # The version banner is its own translation unit rather than another function in
 # sgi_sdl_hooks.c, so that a new commit -- which changes PORT_VERSION -- recompiles
@@ -218,6 +236,10 @@ endif
 
 ifneq ($(FPS_COUNTER),0)
 CPPFLAGS  += -DSGI_FPS_COUNTER=$(FPS_COUNTER)
+endif
+
+ifneq ($(MAX_FPS),0)
+CPPFLAGS  += -DSGI_MAX_FPS=$(MAX_FPS)
 endif
 
 # Declares the replacement scaler for the scalers[] table's bare `nn_32` tokens,

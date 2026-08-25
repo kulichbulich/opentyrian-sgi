@@ -294,4 +294,35 @@ extern void (nn_32)(struct SDL_Surface *src_surface,
 
 #endif /* SGI_FAST_NN_SCALER */
 
+/*
+ * Frame rate ceiling: pin the fast Game Speed modes to SGI_MAX_FPS.
+ *
+ * Same redirect shape as nn_32 above, and for the same reason -- the function
+ * being replaced is defined in the game's own sources, so the definition and
+ * the calls have to be told apart. nortsong.c is compiled with
+ * -D'setDelaySpeed(s)=sgi_stock_set_delay_speed(s)', which renames its
+ * definition; every other translation unit gets the macro below and reaches
+ * compat/sgi_timing.c instead.
+ *
+ * The #ifndef is what keeps the two from colliding: in nortsong.c the name is
+ * already a macro from the command line, which is processed before this
+ * force-included header is read, so the definition here is skipped there.
+ *
+ * No extern is needed. The only callers -- config.c and tyrian2.c -- include
+ * nortsong.h, whose `void setDelaySpeed(Uint16 speed);` this macro rewrites into
+ * a correctly typed declaration of the wrapper. Declaring it here would mean
+ * spelling Uint16 without SDL's headers, which this file is force-included
+ * ahead of.
+ *
+ * Build with MAX_FPS=0 to drop the ceiling, the wrapper and the rename together.
+ * See compat/sgi_timing.c for what the limit does and does not reach.
+ */
+#ifdef SGI_MAX_FPS
+#ifndef setDelaySpeed
+
+#define setDelaySpeed(s) sgi_set_delay_speed(s)
+
+#endif /* setDelaySpeed */
+#endif /* SGI_MAX_FPS */
+
 #endif /* SGI_COMPAT_H */

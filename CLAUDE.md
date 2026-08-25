@@ -85,6 +85,10 @@ submodule is missing, rather than dying somewhere inside `tar`.
   reporting interval in milliseconds; see "Measuring frame rate" below. Its output,
   like every other `video:`/`audio:`/`sgi:` line, goes to **stdout** so that
   `./opentyrian2000.bin > dump.log` captures a session.
+- `make MAX_FPS=0` — restore the game's stock speed caps, which top out at
+  Pentium Hyper's 48.6 fps. Default (`=60`) pins the fast Game Speed modes to
+  60 fps and slows anything above it. Note this changes gameplay speed, not just
+  the draw rate; see "Measuring frame rate" below.
 - `make VERSION_BANNER=0` — drop the two `sgi:` startup lines reporting the port
   version, build type and SDL revision; see "Versioning and releases" below.
 - **8-bit palette output has no build switch** — it turns itself on at runtime
@@ -781,12 +785,36 @@ setting*, not a property of the machine: `config.c:550` maps it to `fastPlay`,
 which picks `delaySpeed` and `frameCountMax`, and `nortsong.c` waits on the
 resulting deadline.
 
-| gameSpeed | `fastPlay` | speed | frameCountMax | cap |
-| --- | --- | --- | --- | --- |
-| Slug Mode | 3 | 0x5300 | 4 | 14.0 fps |
-| Slower | 4 | 0x4300 | 3 | 23.2 fps |
-| Slow / **Normal** | 5 / 0 | 0x4300 | 2 | **34.8 fps** |
-| **Pentium Hyper** | 1 | 0x3000 | 2 | **48.6 fps** |
+| gameSpeed | `fastPlay` | speed | frameCountMax | stock cap | with `MAX_FPS=60` |
+| --- | --- | --- | --- | --- | --- |
+| Slug Mode | 3 | 0x5300 | 4 | 14.0 fps | unchanged |
+| Slower | 4 | 0x4300 | 3 | 23.2 fps | unchanged |
+| Slow / **Normal** | 5 / 0 | 0x4300 | 2 | **34.8 fps** | unchanged |
+| **Pentium Hyper** | 1 | 0x3000 | 2 | 48.6 fps | **60.0 fps** |
+| (hotkey turbo, `mainint.c:3378`) | 2 | 0x2000 | 2 | 72.8 fps | **60.0 fps** |
+
+**`MAX_FPS` (default 60) replaces Pentium Hyper's ceiling with its own.** Any
+mode asking to run faster than Normal is pinned to exactly `MAX_FPS`, and any
+mode that would exceed it is slowed to it; Normal and below are otherwise left
+alone, because "cap the maximum" must not turn Slug Mode into 60 fps.
+`compat/sgi_timing.c` holds the wrapper and the arithmetic, reached by the same
+definition-renaming redirect as `nn_32` (`setDelaySpeed` is a game function, so
+its definition and its two call sites have to be told apart). `MAX_FPS=0`
+restores stock.
+
+Two things about it that are easy to get wrong:
+
+- **It changes how fast the game *plays*, not just how often it draws.** In
+  Tyrian both come off the same PIT tick, which is exactly what the Game Speed
+  menu has always adjusted — so the fastest setting is now 23% faster than
+  Pentium Hyper was, not merely smoother. Bounding the presentation rate without
+  touching gameplay would be a different change, in the `SDL_RenderPresent` hook.
+- **It cannot reach `frameCountMax == 0`.** `fonthand.c` sets that in two places,
+  meaning "do not wait at all", and no limit expressed as a `delaySpeed` can
+  scale a period of zero. Those are sub-second text effects. A sleep in the
+  present hook would cover them and was rejected: `SDL_Delay`'s granularity here
+  is coarse enough that rounding a 16.67 ms budget up would cost more frames
+  elsewhere than the text paths ever gain.
 
 `gameSpeed` lives in **`tyrian.cfg`**, not `opentyrian.cfg` — read at
 `config.c:789`, written back at `:1139`, defaulting to Normal only when the file
