@@ -673,6 +673,17 @@ and ~0.83 MB on an indexed one, and the startup report says which:
 video: window surface SDL_PIXELFORMAT_RGB888, texture SDL_PIXELFORMAT_RGB888 -- direct 32-bit, texture unused, no RenderCopy
 ```
 
+**Confirmed on the O2**, which is the first performance change in this project
+whose result comes from the deployment target rather than the emulator:
+reported as running "significantly faster". That is an impression, not a
+measurement, and this file has been wrong before by treating the two as
+interchangeable — see the `FAST_NN_SCALER` entry, where +11% measured was
+reported as *visibly* much smoother, and the fps table's warnings about readings
+pinned to a `gameSpeed` cap. **No number is recorded here yet, deliberately.**
+To get one worth writing down: set Game Speed to Pentium Hyper (or delete
+`tyrian.cfg`) so the throttle is out of the way, and read the *interval* lines
+from the built-in counter during the attract-mode demo, not `avg`.
+
 **The generalisable lesson:** a runtime-gated optimisation is only as good as
 the gate, and "the emulator and the target both benefit" was an assumption that
 went unchecked because the emulator was reconfigured to 24-bit precisely to
