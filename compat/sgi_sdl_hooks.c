@@ -15,6 +15,9 @@
  * real ones, not the macros.
  */
 #include "SDL.h"
+#include "SDL_syswm.h"
+
+#include <X11/Xlib.h>
 
 #include "palette.h"
 #include "video.h"
@@ -260,9 +263,21 @@ SDL_Texture *sgi_create_native_texture(SDL_Renderer *renderer, Uint32 format,
  * The one place the decision is made. Returns the window surface when the
  * scaler may write into it directly, NULL when the texture path has to stand.
  * See compat/sgi_hooks.h for what each condition is protecting against.
+ *
+ * On success *out_x / *out_y receive the top-left corner the picture goes to,
+ * which is (0,0) whenever the window is exactly the scaler's size and the
+ * centring offset when it is larger -- fullscreen being the case that matters,
+ * where the window is the whole desktop and the picture sits in the middle of
+ * it with black borders. Either may be NULL if the caller only wants the
+ * yes/no answer.
  */
-static SDL_Surface *direct_surface_target(void)
+static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
 {
+	if (out_x != NULL)
+		*out_x = 0;
+	if (out_y != NULL)
+		*out_y = 0;
+
 #ifndef SGI_SKIP_REDUNDANT_CLEAR
 	/* scale_and_flip() clears *after* running the scaler, so without the hook
 	   that skips it there is nothing to write into that survives to the
@@ -293,15 +308,28 @@ static SDL_Surface *direct_surface_target(void)
 	     main_window_tex_format->format != target->format->format))
 		return NULL;
 
-	/* The scaler writes at the surface origin, so the picture must start there
-	   and cover the surface exactly -- otherwise the dst_rect that
-	   SDL_RenderCopy would have honoured matters and we must not bypass it. */
+	/* The window has to be at least the picture, because writing the surface
+	   ignores the dst_rect SDL_RenderCopy would have honoured -- and the only
+	   dst_rect this can reproduce is SCALE_CENTER's, which is the picture at
+	   its own size, centred. A smaller window means SDL would have clipped;
+	   any other scaling mode means it would have stretched. Both fall back.
+
+	   The window is exactly the scaler's size whenever the game is windowed
+	   (init_scaler resizes it) and the whole desktop when it is fullscreen, so
+	   in practice this is the offset==0 case plus the letterboxed one. */
 	int window_w = 0, window_h = 0;
 	SDL_GetWindowSize(main_window, &window_w, &window_h);
 
-	if (window_w != (int)scalers[scaler].width ||
-	    window_h != (int)scalers[scaler].height)
+	if (window_w < (int)scalers[scaler].width ||
+	    window_h < (int)scalers[scaler].height)
 		return NULL;
+
+	/* The same arithmetic calc_dst_render_rect() does for SCALE_CENTER, so the
+	   picture lands where SDL_RenderCopy would have put it. */
+	if (out_x != NULL)
+		*out_x = (window_w - (int)scalers[scaler].width) / 2;
+	if (out_y != NULL)
+		*out_y = (window_h - (int)scalers[scaler].height) / 2;
 
 	return target;
 #endif
@@ -309,12 +337,12 @@ static SDL_Surface *direct_surface_target(void)
 
 SDL_bool sgi_direct_surface_active(void)
 {
-	return direct_surface_target() != NULL ? SDL_TRUE : SDL_FALSE;
+	return direct_surface_target(NULL, NULL) != NULL ? SDL_TRUE : SDL_FALSE;
 }
 
 SDL_bool sgi_palette_direct_active(void)
 {
-	SDL_Surface *const target = direct_surface_target();
+	SDL_Surface *const target = direct_surface_target(NULL, NULL);
 
 	return (target != NULL &&
 	        target->format->format == SDL_PIXELFORMAT_INDEX8)
@@ -324,13 +352,18 @@ SDL_bool sgi_palette_direct_active(void)
 int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
                      void **pixels, int *pitch)
 {
-	SDL_Surface *const target = direct_surface_target();
+	int x0 = 0, y0 = 0;
+	SDL_Surface *const target = direct_surface_target(&x0, &y0);
 
 	if (target != NULL)
 	{
 		/* The surface's own pitch, not width*bpp: X11 pads scanlines, and every
-		   scaler takes the pitch from here rather than assuming one. */
-		*pixels = target->pixels;
+		   scaler takes the pitch from here rather than assuming one. Offsetting
+		   the base pointer is all a letterboxed picture needs -- the scaler
+		   walks rows by that same pitch, so it stays inside its rectangle. */
+		*pixels = (Uint8 *)target->pixels
+		        + (size_t)y0 * (size_t)target->pitch
+		        + (size_t)x0 * target->format->BytesPerPixel;
 		*pitch = target->pitch;
 		return 0;
 	}
@@ -341,7 +374,7 @@ int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
 void sgi_unlock_texture(SDL_Texture *texture)
 {
 	/* Nothing was locked in the direct case, so there is nothing to unlock. */
-	if (direct_surface_target() != NULL)
+	if (direct_surface_target(NULL, NULL) != NULL)
 		return;
 
 	SDL_UnlockTexture(texture);
@@ -393,7 +426,7 @@ int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
 	if (sgi_glzoom_active())
 		return 0;
 
-	SDL_Surface *const target = direct_surface_target();
+	SDL_Surface *const target = direct_surface_target(NULL, NULL);
 
 	if (target != NULL)
 	{
@@ -413,6 +446,59 @@ int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
 
 
 /*
+ * Paint the letterbox borders, once per geometry change.
+ *
+ * The picture never covers them and never moves between frames, so repainting
+ * them every frame is pure waste -- and expensive waste: fullscreen at 2x on a
+ * 1280x1024 desktop leaves (1280*1024 - 640*400) * 4 = 4.2 MB of border, more
+ * per frame than the picture itself. So remember what was painted and redo it
+ * only when the window size or the scaler changed.
+ *
+ * Safe to run after the scaler has already written the frame -- which is the
+ * order scale_and_flip() uses -- precisely because it touches only the four
+ * rectangles around the picture.
+ */
+static int last_win_w = -1, last_win_h = -1, last_pic_w = -1, last_pic_h = -1;
+
+static void repaint_borders(SDL_Surface *target, int x0, int y0)
+{
+	const int pic_w = (int)scalers[scaler].width;
+	const int pic_h = (int)scalers[scaler].height;
+	const int win_w = target->w;
+	const int win_h = target->h;
+
+	if (win_w == last_win_w && win_h == last_win_h &&
+	    pic_w == last_pic_w && pic_h == last_pic_h)
+		return;
+
+	last_win_w = win_w;
+	last_win_h = win_h;
+	last_pic_w = pic_w;
+	last_pic_h = pic_h;
+
+	if (win_w == pic_w && win_h == pic_h)
+		return;   /* no border at all; nothing to paint, but now recorded */
+
+	const SDL_Rect borders[4] = {
+		{ 0,          0,          win_w,             y0            },  /* above */
+		{ 0,          y0 + pic_h, win_w,             win_h - y0 - pic_h },
+		{ 0,          y0,         x0,                pic_h         },  /* left  */
+		{ x0 + pic_w, y0,         win_w - x0 - pic_w, pic_h        },
+	};
+
+	/* Index 0 on the indexed display, and not via SDL_MapRGB: that would search
+	   the surface palette, and this runs *before* sgi_render_copy() has synced
+	   it, so on the first bordered frame the search would be against whatever
+	   was there. Index 0 is the game's own black -- JE_clr256() clears the
+	   screen with it -- so it is right whether or not the palette has caught up.
+	   At 32 bpp the question does not arise and MapRGB is exact. */
+	const Uint32 black = (target->format->format == SDL_PIXELFORMAT_INDEX8)
+	                   ? 0u : SDL_MapRGB(target->format, 0, 0, 0);
+
+	SDL_FillRects(target, borders, 4, black);
+}
+
+/*
  * Skip the per-frame full-window clear when the picture covers every pixel.
  *
  * scale_and_flip() does SDL_RenderClear() and then SDL_RenderCopy() into
@@ -422,27 +508,155 @@ int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
  * width*height*4 byte fill per frame (1 MB at 2x, 4 MB at 4x), which on an
  * emulated Indy is the same order as the copy itself.
  *
- * Any other case (window bigger than the picture, or a mode that letterboxes)
- * still clears, so the borders never show stale pixels. The very first call is
- * always let through: init_video() clears and presents before the game has drawn
- * anything, and skipping that would flash an uninitialised framebuffer.
+ * Any other case (a mode that stretches, or a format the direct path cannot
+ * write) still clears, so the borders never show stale pixels. The very first
+ * call is always let through: init_video() clears and presents before the game
+ * has drawn anything, and skipping that would flash an uninitialised
+ * framebuffer.
  */
 int sgi_render_clear(SDL_Renderer *renderer)
 {
 	static SDL_bool initial_clear_done = SDL_FALSE;
 
-	if (initial_clear_done && main_window != NULL && scaling_mode == SCALE_CENTER)
-	{
-		int window_w = 0, window_h = 0;
-		SDL_GetWindowSize(main_window, &window_w, &window_h);
+	/* gl-zoom does not present through the window surface at all, so clearing
+	   it would cost a full-window fill that nothing ever reads. Its own borders
+	   are painted on the framebuffer by compat/sgi_glzoom.c. */
+	if (sgi_glzoom_active())
+		return 0;
 
-		if (window_w == scalers[scaler].width && window_h == scalers[scaler].height)
+	if (initial_clear_done)
+	{
+		int x0 = 0, y0 = 0;
+		SDL_Surface *const target = direct_surface_target(&x0, &y0);
+
+		if (target != NULL)
+		{
+			repaint_borders(target, x0, y0);
 			return 0;
+		}
 	}
 
 	initial_clear_done = SDL_TRUE;
 
+	/* Whatever this clear is about to draw -- and whatever SDL_RenderCopy draws
+	   after it -- covers the whole window, so the borders remembered above are
+	   no longer what is on screen. Forget them, or coming back to a geometry
+	   that was letterboxed once before would keep a stretched frame in its
+	   margins. Center -> Integer -> Center does exactly that. */
+	last_win_w = last_win_h = last_pic_w = last_pic_h = -1;
+
 	return SDL_RenderClear(renderer);
+}
+
+/*
+ * Say what the geometry actually is, whenever it changes.
+ *
+ * The one thing a log could not answer while fullscreen was a black screen:
+ * whether SDL and the X server agree about how big the window is. They can
+ * disagree -- that was the whole of SDL bug A7 -- and when they do, every
+ * symptom is downstream of it and none of them name it. So ask both, and print
+ * the answer next to the picture size, the offset and the rung in use.
+ *
+ * Only on change, so this costs one X round trip per fullscreen toggle, scaler
+ * change or scaling-mode change, and nothing per frame. The comparison is
+ * against SDL's numbers alone; the round trip happens only once they move.
+ */
+static void report_geometry(void)
+{
+	static int last_w = -1, last_h = -1, last_scaler = -1;
+	static int last_mode = -1, last_fullscreen = -2;
+	static int watch_frames = 0;
+
+	int win_w = 0, win_h = 0;
+
+	if (main_window == NULL)
+		return;
+
+	SDL_GetWindowSize(main_window, &win_w, &win_h);
+
+	const SDL_bool changed =
+		(win_w != last_w || win_h != last_h || (int)scaler != last_scaler ||
+		 (int)scaling_mode != last_mode || fullscreen_display != last_fullscreen)
+		    ? SDL_TRUE : SDL_FALSE;
+
+	/*
+	 * Keep asking for a second after anything changes, not just once.
+	 *
+	 * The window manager's reply to a mode change does not arrive with it. On
+	 * this target 4Dwm unmapped the window some milliseconds *after* the
+	 * fullscreen switch completed, so a single check right afterwards saw a
+	 * perfectly good window and the game then drew into nothing. Sixty X round
+	 * trips after a menu selection cost nothing; the alternative is finding out
+	 * from a photograph.
+	 */
+	if (changed)
+		watch_frames = 60;
+	else if (watch_frames > 0)
+		--watch_frames;
+	else
+		return;
+
+	last_w = win_w;
+	last_h = win_h;
+	last_scaler = (int)scaler;
+	last_mode = (int)scaling_mode;
+	last_fullscreen = fullscreen_display;
+
+	const int pic_w = (int)scalers[scaler].width;
+	const int pic_h = (int)scalers[scaler].height;
+
+	/* What the X server says, which is what actually gets drawn into. */
+	int drawable_w = -1, drawable_h = -1, drawable_x = 0, drawable_y = 0;
+	const char *mapped = "?";
+	SDL_bool off_screen = SDL_FALSE;
+	SDL_SysWMinfo wm;
+
+	SDL_VERSION(&wm.version);
+	if (SDL_GetWindowWMInfo(main_window, &wm) && wm.subsystem == SDL_SYSWM_X11)
+	{
+		XWindowAttributes attr;
+
+		if (XGetWindowAttributes(wm.info.x11.display, wm.info.x11.window, &attr))
+		{
+			drawable_w = attr.width;
+			drawable_h = attr.height;
+			drawable_x = attr.x;
+			drawable_y = attr.y;
+			mapped = (attr.map_state == IsViewable) ? "viewable"
+			       : (attr.map_state == IsUnviewable) ? "UNVIEWABLE"
+			                                          : "UNMAPPED";
+			off_screen = (attr.map_state != IsViewable) ? SDL_TRUE : SDL_FALSE;
+		}
+	}
+
+	int x0 = 0, y0 = 0;
+	const char *path;
+
+	if (sgi_glzoom_active())
+		path = "gl-zoom";
+	else if (direct_surface_target(&x0, &y0) != NULL)
+		path = sgi_palette_direct_active() ? "direct 8-bit" : "direct 32-bit";
+	else
+	{
+		path = "texture + RenderCopy";
+		x0 = (win_w - pic_w) / 2;
+		y0 = (win_h - pic_h) / 2;
+	}
+
+	/* The watch loop above runs for a second after every change; only the
+	   change itself and anything that goes wrong during it are worth a line. */
+	if (!changed && !off_screen)
+		return;
+
+	sgi_report("video: geometry -- SDL window %dx%d, X drawable %dx%d at (%d,%d)"
+	                " %s; picture %dx%d at (%d,%d), mode '%s', %s, path '%s'%s\n",
+	        win_w, win_h, drawable_w, drawable_h, drawable_x, drawable_y, mapped,
+	        pic_w, pic_h, x0, y0,
+	        scaling_mode_names[scaling_mode],
+	        fullscreen_display == -1 ? "windowed" : "fullscreen",
+	        path,
+	        (drawable_w >= 0 && (drawable_w != win_w || drawable_h != win_h))
+	            ? "   *** SDL AND X DISAGREE ***" : "");
 }
 
 /*
@@ -456,6 +670,8 @@ int sgi_render_clear(SDL_Renderer *renderer)
  */
 void sgi_render_present(SDL_Renderer *renderer)
 {
+	report_geometry();
+
 	/* gl-zoom does its own present: the picture never entered SDL's texture or
 	   window surface, so SDL_RenderPresent would push a stale (or blank) frame.
 	   The frame counter below still runs, which is the point of keeping both

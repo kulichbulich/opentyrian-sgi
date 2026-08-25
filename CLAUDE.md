@@ -1095,16 +1095,129 @@ larger than at 2x because the byte traffic it removes scales with the pixel coun
 
 **Runtime fallback.** `sgi_palette_direct_active()` (`compat/sgi_hooks.h`) requires
 the window surface to actually be INDEX8 **and** `scaling_mode == SCALE_CENTER`
-with the window exactly the scaler's size — writing into the surface ignores the
-`dst_rect` that `SDL_RenderCopy` would have honoured. Any other case falls back to
+with the window at least the scaler's size — writing into the surface ignores the
+`dst_rect` that `SDL_RenderCopy` would have honoured, and the only one this can
+reproduce is Center's. Any other case falls back to
 the stock 32-bit path automatically, so the same binary is safe on a 24-bit
 desktop; it simply behaves like the stock build. **This is why there is no build
 switch:** the target hardware is indexed and the test emulator is not, and a
 compile-time choice would mean shipping the wrong binary to one of them.
 
+**A larger window is handled by offsetting, not by giving up.** `sgi_lock_texture()`
+hands the scaler `pixels + y0*pitch + x0*Bpp`, and the scaler walks rows by that
+same pitch, so it stays inside its rectangle without knowing anything about the
+offset. This is what makes fullscreen keep the fast path — the alternative was
+falling back to the double-copy texture route on the machine and the mode where
+it hurts most.
+
+**Borders are painted once per geometry change, not per frame.** They never move
+between frames, and repainting them is not cheap: fullscreen at 2x on a
+1280×1024 desktop leaves (1280·1024 − 640·400)·4 = **4.2 MB** of border, more per
+frame than the picture. `repaint_borders()` remembers the window size and the
+scaler and does four `SDL_FillRect`s only when either changed. Running it after
+the scaler has already written the frame is safe precisely because it touches
+only the four rectangles around the picture — which is also why it cannot be an
+`SDL_RenderClear`.
+
 **Constraint:** `Scale2x`/`Scale3x`/`hqNx` interpolate colours, which is
 meaningless in an indexed space — use None/2x/3x/4x. (Scale2x/3x only compare and
 copy whole pixels so they could be ported later; hqNx cannot be.)
+
+## Fullscreen
+
+Setup → Graphics → Display switches between "Window" and a display. The picture
+keeps whatever size the scaler gives it and is centred on black — so 4x fills
+far more of the screen than 1x, and the borders are what is left over.
+
+**This was a black screen, and the bug was in SDL.** IRIX's 4Dwm is not
+EWMH-aware, so `videodata->net_wm` is false and `X11_SetWindowFullscreen()`
+takes its **legacy** path: create an override-redirect black window covering the
+display, then reparent the real window into it. That path predates
+`FULLSCREEN_DESKTOP` and left the window at its old size, merely centring it —
+while `SDL_UpdateFullscreenMode()` went on to send `SDL_WINDOWEVENT_RESIZED`
+with the *display* dimensions. So `window->w/h` became 1280×1024 while the
+drawable stayed 640×400: `SDL_GetWindowSize()` lied, `X11_CreateWindowFramebuffer`
+allocated 1280×1024, the game centred its picture at (320, 312) inside that, and
+`XShmPutImage` clipped everything past 640×400 away. What survived was a corner
+sliver, which reads as a black screen.
+
+Nothing corrected it afterwards either, and the reason is worth remembering:
+`SDL_x11events.c`'s `ConfigureNotify` handler compares against
+`data->last_xconfigure`, **not** against `window->w`. The reparent's
+ConfigureNotify carries unchanged width and height, so it matched the previous
+one and no corrective `RESIZED` was ever generated. A self-healing mechanism that
+happens to be keyed off the wrong thing is worse than none, because it looks
+like it should have worked.
+
+**Two more attempts failed before it worked, both the same way.** Making the
+resize take effect was not enough — with the drawable genuinely 1280×1024 the
+screen was still black:
+
+```
+video: geometry -- SDL window 1264x800, X drawable 1280x1024 at (0,112) UNMAPPED;
+       ... path 'texture + RenderCopy'   *** SDL AND X DISAGREE ***
+```
+
+**UNMAPPED.** The reparent takes the window out of 4Dwm's frame, 4Dwm sees the
+`ReparentNotify`, concludes the window is no longer its business, and unmaps it
+— after the `MapNotify` SDL waits for has already arrived, so nothing notices.
+Every frame was going into a window that was not on screen.
+
+Withdrawing the window properly and making it **override-redirect** did not help
+either, and why is worth keeping: override-redirect stops the server from
+*redirecting* map and configure requests to the window manager; it does not stop
+the window manager from calling `XUnmapWindow` on a window whose ID it still
+has. `XWithdrawWindow` asks the WM to withdraw, the WM finishes doing so a few
+milliseconds later, and its unmap lands on top of our map.
+
+**Both were negotiations with the window manager, and both were lost, so A7 does
+not negotiate.** It never unmaps, never reparents and never touches
+override-redirect: it drops the `_MOTIF_WM_HINTS` decoration hint — 4Dwm being
+Motif-based, that is exactly what it reads — and asks for a move and a resize.
+The failure mode is the reason: if the WM ignores a decoration change on a
+mapped window, the picture comes out offset by the frame rather than not at all.
+After two invisible failures that is worth more than elegance. Details in
+SDL-CHANGES.md §A7, including why the Map/UnmapNotify events have to be consumed
+without blocking.
+
+**Confirmed on the O2**, with the modes switched back and forth repeatedly:
+fullscreen works, and the picture is centred with black around it at every zoom.
+
+There was briefly a safety net alongside it — if the window came up fullscreen
+and not viewable, `report_geometry()` mapped it again, a bounded number of times,
+saying so each time. **It never fired once, so it is gone.** Carrying code that
+works around a problem which no longer exists is worse than not having it: the
+next person cannot tell whether it is load-bearing. What it left behind is
+worth keeping, though — `report_geometry()` still re-checks for a second after
+every change rather than once, because 4Dwm's reply does not arrive with the
+change (the unmap came milliseconds later, and a single check saw a perfectly
+good window).
+
+**Clamping was the other thing that log exposed, and it was never a fullscreen
+problem:** `SDL window 1280x800, X drawable 1264x800` in an ordinary window.
+4Dwm reserves screen edge for the frame, so a 1280-wide request on a 1280-wide
+desktop comes back 16 px short and the 4x picture quietly loses a strip — and had
+been doing so all along. Undecorated, the frame is the client and the size asked
+for is the size given.
+
+The compat side also has to cope with a window larger than the picture, which is
+what the offset in `sgi_lock_texture()` is for; see "8-bit palette output" above.
+
+**When fullscreen misbehaves, the log now answers it in one line.**
+`report_geometry()` prints on every change of window size, scaler, scaling mode
+or fullscreen state, and asks *both* SDL and the X server how big the window is:
+
+```
+video: geometry -- SDL window 1280x1024, X drawable 1280x1024 at (0,0) viewable;
+       picture 640x400 at (320,312), mode 'Center', fullscreen, path 'gl-zoom'
+```
+
+A `*** SDL AND X DISAGREE ***` on the end of that line is the A7 failure mode
+returning, and it points at the X side; the same line with matching sizes and
+`path 'gl-zoom'` points at IRIS GL instead, which `SGI_NO_GL_ZOOM=1` separates in
+one run without a rebuild. That pair of checks is the whole diagnosis, and it
+exists because the first attempt at this bug was two rounds of reasoning about a
+machine nobody could look at.
 
 ## Stale-build traps (six of them — check when confused)
 
