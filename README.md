@@ -8,7 +8,7 @@ IRIX 6.5, MIPS N32 ABI**, big-endian.
 showing the 8-bit indexed display path](doc/images/emulator-screen.png)
 
 ![The same build on a real SGI O2 — the hardware every performance
-number in this repository was measured on](doc/images/o2-hardware.jpg)
+number in this repository was measured on](doc/images/o2-hardware.png)
 
 
 The deployment target is a **real Indy**. The `iris` emulator is a test
