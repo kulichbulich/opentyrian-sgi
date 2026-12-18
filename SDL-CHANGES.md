@@ -3,8 +3,8 @@
 Every modification this port relies on in SDL2, and why it exists.
 
 **Why this file exists.** The changes themselves live in the
-`external/sdl2-irix` submodule as ten commits on branch `irix-opentyrian`, one
-logical fix each, and `git diff upstream/main...irix-opentyrian` will always tell
+`external/sdl2-irix` submodule as eleven commits on branch `irix-opentyrian`,
+one logical fix each (C1 is two, see §C1), and `git diff upstream/main...irix-opentyrian` will always tell
 you exactly what they are. What a diff *cannot* tell you is that A2, A4, A5 and
 A6 are one chain rather than four independent fixes, that each was hidden behind
 the one before it, and that every intermediate state fails by naming the wrong
@@ -36,7 +36,7 @@ submodule root.
 | A6 | `video/x11/SDL_x11modes.c` | stop discarding screens whose mode is indexed | 8-bit |
 | A7 | `video/x11/SDL_x11window.{c,h}` | legacy fullscreen: undecorate and move/resize, instead of a reparent the WM answers by unmapping the window | fullscreen under a non-EWMH WM |
 | B | `video/x11/*`, `video/SDL_video.c` | startup diagnostics, not fixes — see §B | debugging |
-| C1 | `events/SDL_quit.c` | cast signal handlers for IRIX's unprototyped `sa_handler` | any build on IRIX |
+| C1 | `events/SDL_quit.c` | cast signal handlers to the handler type of IRIX's headers | any C23 build on IRIX (GCC 15 and later default to it) |
 | C2 | `stdlib/SDL_getenv.c` | guard `unsetenv()` with `#if defined(HAVE_UNSETENV)` | any build on IRIX |
 
 **A2, A4, A5 and A6 are one chain, not four independent fixes.** Each was hidden
@@ -60,11 +60,12 @@ is required on every display depth and on real hardware — it was the cause of
 every unexplained freeze in this port. **A1 is required to build.**
 
 **Commit order matters and is not the numeric order.** The branch runs
-A1, A3, A2, A5, A6, A4, B, C1, C2, A7: infrastructure first, then the bug that
+A1, A3, A2, A5, A6, A4, B, C1, C2, A7, C1: infrastructure first, then the bug that
 affects everything, then the 8-bit chain in the order each uncovered the next,
 then the non-fixes. Keep that shape when rebasing — it is what makes the chain
 legible, and B stays ahead of C1/C2 so the diagnostics can be dropped in one
-step. A7 came last in time and sits at the tip; it touches none of the others.
+step. A7 came last of the fixes; it touches none of the others. Only the second
+C1 commit, the C23 follow-up, sits after it.
 
 **A7 is not part of that chain** and is not about 8-bit either: it is fullscreen
 under any window manager that does not advertise `_NET_WM_STATE`, which on this
@@ -436,26 +437,50 @@ which is the first thing worth knowing on a machine this port has not run on.
 
 ### C1. `src/events/SDL_quit.c` — cast handlers for IRIX's unprototyped `sa_handler`
 
-IRIX 6.5's `<sys/signal.h>` declares both `signal()` and
-`struct sigaction::sa_handler` K&R-style rather than POSIX's `void (*)(int)`.
-Both are built from `__sigargs`, which expands to **nothing** under `_SGIAPI` —
-the default, since the compiler predefines `_SGI_SOURCE`:
+IRIX 6.5's headers declare both `signal()` and `struct sigaction::sa_handler`
+K&R-style rather than POSIX's `void (*)(int)`. `<sys/signal.h>` builds
+`sa_handler` and `SIG_DFL` from `__sigargs`, which expands to **nothing** under
+`_SGIAPI` — the default, since the compiler predefines `_SGI_SOURCE` — and
+`<internal/signal_core.h>` spells `signal()`'s the same way:
 
 ```c
 #define __sigargs                       /* empty under _SGIAPI */
-#define __sigret_t  void
-extern __sigret_t (*signal(int, __sigret_t (*)(__sigargs)))(__sigargs);
+typedef __sigret_t (*SIG_PF)(__sigargs);   /* SIG_DFL's type */
 __sigret_t (*sa_handler1)(__sigargs);
+extern void (*signal(int, void (*)( )))( );
 ```
 
-So both want `void (*)()` where SDL passes `void (*)(int)`. A hard compile error,
+Up to C17, `void (*)()` accepts SDL's `void (*)(int)` without a cast. **C23
+reads the empty list as `(void)`**, GCC 15 defaults to C23, and since GCC 14
+passing a `void (*)(int)` where a `void (*)(void)` is wanted is a hard error —
 in three places. The MIPS ABI passes the `int` in a register regardless of how
-the callee was declared, so a cast at the call site is the standard minimal fix
-on IRIX.
+the callee was declared, so a cast at the call site is safe.
 
-Introduced as `SDL_SIGHANDLER()`, **guarded on `__sgi`** and expanding to nothing
+**The cast is to `__typeof__(SIG_DFL)`, not to a spelled-out type.** The first
+version cast to `void (*)(void)`, which is right only for the stock headers.
+SGI_Toolchain's sysroot (GCC 16.2) fixes the headers for C23 so that
+`signal (SIGINT, handler)` compiles as written: there the handler type is
+`void (*)(int)`, and a `void (*)(void)` cast became the same hard error the
+other way round. `SIG_DFL` has the handler type of whichever headers are in
+use, so one cast fits both, and pre-C23 too. The two handler comparisons
+(`sa_sigaction == SIG_DFL`, `sa_handler == SDL_HandleSIG`) go through the same
+macro, which removes the two "comparison of distinct pointer types" warnings the
+stock headers gave under C23. `SDL_quit.c` now compiles with no diagnostics
+under GCC 15.2 (stock headers) and GCC 16.2 (fixed headers), each in its
+default C23 and in `-std=gnu17`.
+
+Introduced as `SDL_SIGHANDLER()`, **guarded on `__sgi` and `__GNUC__`**
+(`__typeof__`; MIPSpro predates C23 and needs no cast) and expanding to nothing
 elsewhere — on every other platform the POSIX prototype is right and a blanket
 cast would hide a real mismatch. *(PORTING.md §0b #3.)*
+
+**C1 is two commits**: `4c9ef7c` with the `void (*)(void)` cast, and the
+`__typeof__(SIG_DFL)` follow-up at the tip of the branch. They were not squashed
+because release 0.2 records `1c0a60a`, the tip before the follow-up, and
+rewriting the published branch would leave that release without its SDL commit.
+Any rewrite does that, a rebase onto upstream included: before one, push a tag
+on the old tip so the releases recording it can still fetch it, and squash the
+two C1 commits then.
 
 ### C2. `src/stdlib/SDL_getenv.c` — guard `unsetenv()`
 

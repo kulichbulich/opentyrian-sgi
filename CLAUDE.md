@@ -38,8 +38,8 @@ summarises what is needed to act quickly.
 it changed how the SDL fixes are carried: they used to be direct edits to a
 sibling `Library/sdl2-irix` tree with no `.git` at all, plus two `sed -i` patches
 in `build-sdl2.sh`. Both mechanisms are gone. The submodule at
-`external/sdl2-irix` points at our fork and carries nine commits on top of
-upstream, one logical fix each — so `git diff upstream/main...irix-opentyrian` is
+`external/sdl2-irix` points at our fork and carries eleven commits on top of
+upstream, one logical fix each (C1 is two) — so `git diff upstream/main...irix-opentyrian` is
 now the authoritative answer to "what did we change", and a rebase reports
 conflicts instead of silently dropping work.
 
@@ -174,7 +174,7 @@ build time except the cross toolchain itself:
 
 ```
 external/sdl2-irix/        # SUBMODULE -> our fork of the IRIX SDL2 port,
-                            # branch irix-opentyrian, 9 commits over upstream
+                            # branch irix-opentyrian, 11 commits over upstream
 external/sdl2_net/         # vendored + frozen SDL_net sources (see its
                             # PROVENANCE.md); Stage 1b copies these
 cross-env.sh              # toolchain + path config, sourced by every script/Makefile
@@ -263,8 +263,8 @@ in one go.
 
 ## Where the SDL2 changes live
 
-`external/sdl2-irix` is a submodule on branch `irix-opentyrian`, nine commits
-over upstream `a6deda6`, one logical fix each:
+`external/sdl2-irix` is a submodule on branch `irix-opentyrian`, eleven commits
+over upstream `a6deda6`, one logical fix each (C1 is two, see SDL-CHANGES.md §C1):
 
 | commit | what |
 | --- | --- |
@@ -276,7 +276,7 @@ over upstream `a6deda6`, one logical fix each:
 | A7 | legacy (non-EWMH) fullscreen: undecorate and move/resize, instead of a reparent the WM answers by unmapping the window |
 | A4 | writable colormap for PseudoColor + push the surface palette |
 | B | startup diagnostics for the visual/pixel-format path |
-| C1 | cast signal handlers for IRIX's unprototyped `sa_handler` type |
+| C1 | cast signal handlers to `__typeof__(SIG_DFL)`, the handler type of whichever IRIX headers are in use (stock or C23-fixed) |
 | C2 | guard the `unsetenv()` call in `SDL_setenv`'s putenv fallback |
 
 **To change SDL2: edit in the submodule, commit there, then commit the new
