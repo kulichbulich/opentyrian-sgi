@@ -245,6 +245,10 @@ static Uint32 native_texture_format(Uint32 fallback)
 
 SDL_PixelFormat *sgi_alloc_native_format(Uint32 format)
 {
+	/* init_texture()'s first SDL call, and so the last moment before the window
+	   surface is looked at: a mode change replaces that surface. */
+	sgi_modeswitch_scaler_changed(main_window);
+
 	return SDL_AllocFormat(native_texture_format(format));
 }
 

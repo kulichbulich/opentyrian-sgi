@@ -170,12 +170,16 @@ COMPAT_SRCS = $(PROJECT_ROOT)/compat/sgi_sdl_hooks.c
 # that dies on the deployment machine. See compat/sgi_libc.c.
 COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_libc.c
 
-# The port's own command-line options -- currently just --fps. params.c's option
+# The port's own command-line options, --fps and --modeswitch. params.c's option
 # table is a local inside JE_paramCheck(), so it cannot be reached; the function
 # can, by the same definition-renaming redirect as nn_32. Unconditional, so
 # there is no knob whose toggling could leave a stale params.o behind.
 COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_args.c
 $(OBJDIR)/params.o: CPPFLAGS += -D'JE_paramCheck(a,b)=sgi_stock_param_check(a,b)'
+
+# --modeswitch: fullscreen in the smallest video mode the picture fits in. No
+# build switch, because it does nothing unless the option is given.
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_modeswitch.c
 
 # Hardware zoom through IRIS GL. Its own TU because it is the only place that
 # touches libgl.so, and it does that with dlopen -- NOT -lgl, which makes this

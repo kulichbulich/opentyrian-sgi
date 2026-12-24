@@ -100,6 +100,15 @@ extern void sgi_show_window_verbose(struct SDL_Window *window);
 #endif /* SGI_VIDEO_INFO */
 
 /*
+ * --modeswitch: fullscreen in a lower video mode. Forwards untouched unless the
+ * option was given. See compat/sgi_modeswitch.c.
+ */
+struct SDL_Window;
+extern int sgi_set_window_fullscreen(struct SDL_Window *window, unsigned int flags);
+
+#define SDL_SetWindowFullscreen(window, flags) sgi_set_window_fullscreen(window, flags)
+
+/*
  * Hardware zoom probe, which has to run before SDL initialises video.
  *
  * Not merely before the window: before SDL loads Xlib. MEASURED, in

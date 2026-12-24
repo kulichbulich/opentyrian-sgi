@@ -83,6 +83,19 @@ void sgi_unlock_texture(SDL_Texture *texture);
 SDL_bool sgi_fps_enabled(void);
 
 /*
+ * Fullscreen in a lower video mode; off unless --modeswitch was given.
+ * compat/sgi_modeswitch.c. The scaler hook is called from init_texture()'s
+ * SDL_AllocFormat, before anything asks for the new window surface; a
+ * NATIVE_TEX_FORMAT=0 build has no such hook and keeps the mode it started in.
+ */
+void sgi_modeswitch_enable(const char *program);   /* program: argv[0] */
+/* Not for people: how the program restores the desktop's format after the game
+   is gone. Does not return. */
+#define SGI_MODESWITCH_RESTORE "--modeswitch-restore"
+void sgi_modeswitch_restore(const char *format);
+void sgi_modeswitch_scaler_changed(SDL_Window *window);
+
+/*
  * Hardware pixel replication via IRIS GL, the rung above the direct-surface
  * path. compat/sgi_glzoom.c has the measurements and the reasoning; what
  * matters to callers is the shape:

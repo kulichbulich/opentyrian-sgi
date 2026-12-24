@@ -1,11 +1,14 @@
 /*
  * compat/sgi_args.c -- command-line options this port adds.
  *
- * Currently one: --fps, which turns on the frame rate counter. It is off by
- * default because the counter writes a line to stdout every SGI_FPS_COUNTER
- * milliseconds forever, and on a machine you are actually playing on that is
- * just noise scrolling past. The counter exists to answer questions about
- * performance, so it should be asked.
+ * Two of them. --modeswitch makes fullscreen change the video mode; see
+ * compat/sgi_modeswitch.c for why that has to be asked for.
+ *
+ * --fps turns on the frame rate counter. It is off by default because the
+ * counter writes a line to stdout every SGI_FPS_COUNTER milliseconds forever,
+ * and on a machine you are actually playing on that is just noise scrolling
+ * past. The counter exists to answer questions about performance, so it should
+ * be asked.
  *
  * HOW THIS GETS IN WITHOUT TOUCHING params.c: the game's option table is a
  * `const Options options[]` *local to JE_paramCheck()*, so there is no symbol,
@@ -46,6 +49,12 @@ static SDL_bool is_fps_option(const char *arg)
 	        SDL_strcmp(arg, "fps") == 0) ? SDL_TRUE : SDL_FALSE;
 }
 
+static SDL_bool is_modeswitch_option(const char *arg)
+{
+	return (SDL_strcmp(arg, "--modeswitch") == 0 ||
+	        SDL_strcmp(arg, "modeswitch") == 0) ? SDL_TRUE : SDL_FALSE;
+}
+
 static SDL_bool is_help_option(const char *arg)
 {
 	return (SDL_strcmp(arg, "-h") == 0 ||
@@ -64,6 +73,14 @@ void JE_paramCheck(int argc, char *argv[])
 			continue;   /* consumed here; the game's parser never sees it */
 		}
 
+		if (i > 0 && is_modeswitch_option(argv[i]))
+		{
+			sgi_modeswitch_enable(argv[0]);
+			continue;
+		}
+		if (i == 1 && argc == 3 && SDL_strcmp(argv[1], SGI_MODESWITCH_RESTORE) == 0)
+			sgi_modeswitch_restore(argv[2]);
+
 		/* The game's -h handler ends in exit(0), so anything this port wants
 		   in the help has to be printed before delegating. Labelled, because a
 		   reader should be able to tell which options are upstream's. */
@@ -71,6 +88,8 @@ void JE_paramCheck(int argc, char *argv[])
 		{
 			printf("Additional options in this SGI port:\n"
 			       "  --fps, fps                   Report frame rate to stdout\n"
+			       "  --modeswitch                 Fullscreen changes the video mode to the\n"
+			       "                               smallest one the picture fits in\n"
 			       "\n");
 			fflush(stdout);
 		}
