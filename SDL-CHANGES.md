@@ -470,9 +470,9 @@ valid = (alSetParams(AL_DEFAULT_OUTPUT, &audio_param, 1) < 0);
 
 that is, as success. The loop that opens the port was skipped, the function
 returned 0, and the audio thread called `alWriteFrames()` on whatever `malloc()`
-had left in the port's place. Every build up to release 1.0 died that way on such
-a machine, right after the `audio: driver 'AL'` line. It is an error now, and the
-game goes on without sound:
+had left in the port's place. The game died that way, right after the
+`audio: driver 'AL'` line. It is an error now, and the game goes on without
+sound:
 
 ```
 error: SDL failed to open audio device: Couldn't set the audio output rate: unable to access audio driver

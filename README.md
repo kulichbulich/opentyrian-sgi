@@ -12,8 +12,7 @@ showing the 8-bit indexed display path](doc/images/emulator-screen.png)
 **Current release: [1.0](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.0)**
 (2026-12-24). Download the archive, unpack it, copy the directory to the SGI and
 follow its `INSTALL.txt`. IRIX itself comes without `unzip`, so unpack it on
-another machine or make a [CD image](#cd-images). It replaces a first 1.0 build
-of 18 December, which crashed at startup on a machine without audio hardware.
+another machine or make a [CD image](#cd-images).
 
 The deployment target is a **real Indy**. The `iris` emulator is a test
 platform, not the goal, and its frame rates are not predictive of hardware in
@@ -29,12 +28,12 @@ sibling directory at build time except the cross toolchain itself.
 Frame rates on a real SGI O2 (R10000 at 195 MHz, default 8-bit desktop), in the
 attract-mode demo at the fastest Game Speed, which caps the game at 60 fps:
 
-| scaler | picture | 1.0 | first 1.0 build (18 December) |
-| --- | --- | --- | --- |
-| 1x | 320×200 | **56.1 fps** | 54.7 fps |
-| 2x (default) | 640×400 | **56.0 fps** | 21.4 fps |
-| 3x | 960×600 | **46.1 fps** | 9.9 fps |
-| 4x | 1280×800 | **36.6 fps** | 6.0 fps |
+| scaler | picture | frame rate |
+| --- | --- | --- |
+| 1x | 320×200 | 56.1 fps |
+| 2x (default) | 640×400 | 56.0 fps |
+| 3x | 960×600 | 46.1 fps |
+| 4x | 1280×800 | 36.6 fps |
 
 At the default Game Speed the cap is 34.8 fps, and 2x and 4x both hold more than
 33. Fullscreen is as fast as a window. The exact configuration, the method and

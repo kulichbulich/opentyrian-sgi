@@ -987,9 +987,9 @@ no Indy here to test a change against, and the IRIS GL colour-index route needs 
 depth-12 visual SDL cannot name.
 
 **An O2's own default desktop is 8-bit.** Until this was tried on one, every O2
-figure in this file came from a machine set to a 24-bit desktop, and on the
-default one release 1.0 took the slowest path there is, in 256 fixed colours
-(SDL-CHANGES.md A11).
+figure in this file came from a machine set to a 24-bit desktop, while on the
+default one the game took the slowest path there is, in 256 fixed colours, until
+SDL-CHANGES.md A11.
 
 ## Graphics mode report
 

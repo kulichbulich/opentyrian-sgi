@@ -505,11 +505,12 @@ when IRIX is patched.
 
 ### Bug #12 (runtime): no audio hardware, no game
 
-Release 1.0 on an O2 without the AV card, which carries the audio codec: the last
-line is `audio: driver 'AL', … got 11025 Hz`, then a core file and `process or
-stack limit exceeded` on the console. That message is IRIX's for any access near
-address 0. The port pointer in SDL's audio driver had never been set: the driver
-took a failed `alSetParams()` for success and skipped opening the port.
+On an O2 without the AV card, which carries the audio codec, the game died at
+startup: the last line is `audio: driver 'AL', … got 11025 Hz`, then a core file
+and `process or stack limit exceeded` on the console. That message is IRIX's for
+any access near address 0. The port pointer in SDL's audio driver had never been
+set: the driver took a failed `alSetParams()` for success and skipped opening the
+port.
 
 **Fix** in SDL (SDL-CHANGES.md A10): report the failure. The game then prints why
 and runs without sound.
