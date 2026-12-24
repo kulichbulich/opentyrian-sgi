@@ -643,8 +643,9 @@ sgi_deploy: deploy
 # the guest (or the real Indy) is currently running from, and blowing it away as
 # a side effect of rebuilding would be a nasty surprise. Remove it by hand.
 # --- Release packaging --------------------------------------------------------
-# Build a tagged release and pack it into two zips: one complete, one without
-# the 11 MB of game data for people who already have it.
+# Build a tagged release and pack it into one zip, game data included. There used
+# to be a second one without the data; its name is only still mentioned below so
+# that a leftover of the same version gets cleared away.
 #
 # Strict on purpose. A release is a thing other people will hold on to, so it
 # must be reproducible from a name: HEAD has to sit exactly on a tag, the tree
@@ -656,10 +657,10 @@ sgi_deploy: deploy
 # ALLOW_DIRTY=1 skips the checks for dry runs. The version then carries git's own
 # "-dirty" suffix, so a test archive can never be mistaken for a real one.
 #
-# The finished archives land in release/ while the staging tree they are built
+# The finished archive lands in release/ while the staging tree it is built
 # from stays under build/. That split follows this project's own rule that
 # build/ holds disposable working state and never a final deliverable -- the
-# zips are the deliverable, so they belong outside it.
+# zip is the deliverable, so it belongs outside it.
 #
 # release/ therefore holds both a tracked source file (INSTALL.txt.in) and
 # generated archives; .gitignore covers the latter by pattern.
@@ -714,12 +715,9 @@ endif
 	@# top-level directory -- unpacking must not scatter 80 files into someone's
 	@# cwd. The archive itself is written to RELEASE_DIR with an absolute path.
 	@cd "$(RELEASE_STAGE_DIR)" && zip -q -r "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_NAME)"
-	@cd "$(RELEASE_STAGE_DIR)" && zip -q -r "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" "$(RELEASE_NAME)" \
-	     -x "$(RELEASE_NAME)/data/*"
 	@echo
 	@echo "Release $(RELEASE_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)) in release/:"
-	@echo "  $(RELEASE_NAME).zip         $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)  with data"
-	@echo "  $(RELEASE_NAME)-nodata.zip  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" | cut -f1)  without data"
+	@echo "  $(RELEASE_NAME).zip  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)"
 
 #
 # Removes BOTH build types, not just the one BUILD_TYPE currently names --
