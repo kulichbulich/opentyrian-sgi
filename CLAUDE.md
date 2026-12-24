@@ -38,7 +38,7 @@ summarises what is needed to act quickly.
 it changed how the SDL fixes are carried: they used to be direct edits to a
 sibling `Library/sdl2-irix` tree with no `.git` at all, plus two `sed -i` patches
 in `build-sdl2.sh`. Both mechanisms are gone. The submodule at
-`external/sdl2-irix` points at our fork and carries eleven commits on top of
+`external/sdl2-irix` points at our fork and carries fifteen commits on top of
 upstream, one logical fix each (C1 is two) — so `git diff upstream/main...irix-opentyrian` is
 now the authoritative answer to "what did we change", and a rebase reports
 conflicts instead of silently dropping work.
@@ -60,7 +60,7 @@ make                   # Stage 2  -> opentyrian2000.bin      (the game, network 
 make debug             #          -> opentyrian2000-debug.bin (-O0 -g3, asserts on)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
 make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
-make release           #          -> two zips in release/ (needs a tag)
+make release           #          -> a zip in release/ (needs a tag)
 ```
 
 `build-sdl2.sh` fails with the exact `git submodule` command to run if the
@@ -91,7 +91,7 @@ submodule is missing, rather than dying somewhere inside `tar`.
 - `make GL_ZOOM=0` — drop the IRIS GL hardware-zoom path. Default (`=1`) lets the
   graphics hardware do the 2x/4x pixel replication instead of the CPU: measured
   on an O2, 2x went 22.9 → 9.1 ms/frame and 4x went 106.0 → 20.4 ms/frame.
-  Selected at **runtime**, truecolor displays only; `SGI_NO_GL_ZOOM=1` in the
+  Selected at **runtime**, on truecolor displays and on any O2; `SGI_NO_GL_ZOOM=1` in the
   environment turns it off without a rebuild. See "Hardware zoom" below.
 - `make MAX_FPS=0` — restore the game's stock speed caps, which top out at
   Pentium Hyper's 48.6 fps. Default (`=60`) pins the fast Game Speed modes to
@@ -174,7 +174,7 @@ build time except the cross toolchain itself:
 
 ```
 external/sdl2-irix/        # SUBMODULE -> our fork of the IRIX SDL2 port,
-                            # branch irix-opentyrian, 11 commits over upstream
+                            # branch irix-opentyrian, 15 commits over upstream
 external/sdl2_net/         # vendored + frozen SDL_net sources (see its
                             # PROVENANCE.md); Stage 1b copies these
 cross-env.sh              # toolchain + path config, sourced by every script/Makefile
@@ -204,6 +204,8 @@ compat/sgi_hooks.h         # shared between the two compat TUs only (not the gam
                             # SDL hooks must agree on -- the 8/32-bit decision.
 SDL-CHANGES.md             # what each SDL2 commit changes and why; which of them
                             # form one chain that must not be split up
+compat/sgi_modeswitch.c    # --modeswitch: fullscreen in a lower video mode, and the
+                            # child process that gives the desktop its own back
 compat/sgi_version.c       # the startup version banner; the only TU that includes
                             # the generated build/obj/sgi_version.h
 release/                   # INSTALL.txt.in template (tracked) AND the archives
@@ -216,6 +218,9 @@ tools/iris-sample.sh       # samples the guest's instruction traceback from a ru
 tools/iris-report.py       # turns those dumps into a symbol-attributed PC histogram
 tools/mkiso-irix.sh        # any release zip -> ISO9660+Rock Ridge CD image for IRIX
                             # (standalone; not called by `make release`)
+tools/bench/               # one measured run of the game's demo on an SGI (run.sh),
+                            # the whole matrix (matrix.sh) and their two helpers;
+                            # results and exact configuration in doc/BENCHMARK.md
 tools/check-target-symbols.sh # binary's undefined symbols vs. the REAL machine's
                             # libraries -- the only way to catch `rld:
                             # unresolvable symbol` before it happens
@@ -263,7 +268,7 @@ in one go.
 
 ## Where the SDL2 changes live
 
-`external/sdl2-irix` is a submodule on branch `irix-opentyrian`, eleven commits
+`external/sdl2-irix` is a submodule on branch `irix-opentyrian`, fifteen commits
 over upstream `a6deda6`, one logical fix each (C1 is two, see SDL-CHANGES.md §C1):
 
 | commit | what |
@@ -278,6 +283,10 @@ over upstream `a6deda6`, one logical fix each (C1 is two, see SDL-CHANGES.md §C
 | B | startup diagnostics for the visual/pixel-format path |
 | C1 | cast signal handlers to `__typeof__(SIG_DFL)`, the handler type of whichever IRIX headers are in use (stock or C23-fixed) |
 | C2 | guard the `unsetenv()` call in `SDL_setenv`'s putenv fallback |
+| A8 | `dlopen` `libX11.so.1`, the name the game links |
+| A9 | display modes through the X server's SGI-VIDEO-CONTROL, for `--modeswitch` |
+| A10 | a sound device that cannot be opened is an error, not a crash |
+| A11 | at 8 bpp prefer PseudoColor to RGB332 |
 
 **To change SDL2: edit in the submodule, commit there, then commit the new
 pointer in the superproject.** Both commits, or a fresh clone gets a dangling
@@ -385,14 +394,11 @@ lightweight ones work fine.
 
 ### `make release`
 
-Builds, stages via `deploy`, and packs two archives into `release/`:
+Builds, stages via `deploy`, and packs one archive into `release/`:
+`opentyrian2000_v<ver>.zip` with the binary, config, data, INSTALL.txt and
+COPYING. There is no archive without the data any more.
 
-| file | contents |
-| --- | --- |
-| `opentyrian2000_v<ver>.zip` | binary, config, **data**, INSTALL.txt, COPYING |
-| `opentyrian2000_v<ver>-nodata.zip` | the same without the 11 MB of game data |
-
-Both carry a single top-level directory of the same name, so unpacking cannot
+It carries a single top-level directory of the same name, so unpacking cannot
 scatter 80 files into someone's working directory. `INSTALL.txt` is generated
 from `release/INSTALL.txt.in` with the version substituted in.
 
@@ -404,8 +410,8 @@ executable itself would leave all of them wrong.
 has, so tags of either `0.2` or `v0.2` produce `opentyrian2000_v0.2.zip` and
 never `vv0.2`.
 
-Note the split of directories: the archives land in `release/` while the tree
-they are built from stays in `build/release/`. That follows this project's own
+Note the split of directories: the archive lands in `release/` while the tree
+it is built from stays in `build/release/`. That follows this project's own
 rule that `build/` holds disposable working state and never a final deliverable.
 
 It is **strict on purpose**, and refuses to run unless:
@@ -784,6 +790,12 @@ playable.
 
 ### Confirmed in the game, on the O2
 
+**Newer figures, from an O2 with its default 8-bit desktop, are in
+[doc/BENCHMARK.md](doc/BENCHMARK.md)**, with the exact configuration: 56 fps at
+2x and 37 at 4x, against 55 and 18 without the hardware zoom. The ones below are
+from August 2026 and a 24-bit desktop, at Normal speed. Nobody wrote down which
+CPU that O2 had, so do not compare the two sets.
+
 A/B on one machine, 2x/Center, attract-mode demo, steady-state interval readings
 (`SGI_NO_GL_ZOOM=1` for the off run, so it is one binary and one session):
 
@@ -835,7 +847,8 @@ a mode the spike's software baseline ran at 9.4 fps.
 The display path is now a three-rung ladder, chosen per frame at runtime:
 
 1. **gl-zoom** — `nn_32` only converts the palette into a 320×200 staging
-   buffer; `rectzoom` + `lrectwrite` replicate and deliver it. Truecolor only.
+   buffer; `rectzoom` + `lrectwrite` replicate and deliver it. Truecolor
+   displays, and an O2 whatever its desktop depth.
 2. **direct surface** — the scaler writes into the window surface, 8-bit indices
    or 32-bit pixels, and `SDL_RenderCopy` becomes a no-op.
 3. **stock** — texture, `SDL_RenderCopy`, `SDL_RenderPresent`.
@@ -894,6 +907,10 @@ links `libX11.so.1` through DT_NEEDED. The same file under two names, and IRIX's
 after that binds its Xlib calls to the second copy, is then handed a `Display`
 belonging to the first, and wedges — no error, no crash, just a process that
 never returns.
+
+**That explanation is incomplete.** With SDL-CHANGES.md A8 SDL opens
+`libX11.so.1` as well and there is one Xlib, yet the middle run above still hangs
+in iris. The ordering rule below is measured and stands; its cause is open.
 
 So `sgi_glzoom_probe()` hangs off `SDL_InitSubSystem`, not `SDL_CreateWindow`:
 `video.c:69` is the call that pulls in SDL's Xlib. One hook satisfies both
@@ -962,10 +979,17 @@ linking an empty `main()` — verified against `--no-keep-memory`,
 benefit is the better failure mode: a missing function is a named log line
 instead of an `rld` abort.
 
-**Indexed displays are deliberately out of scope.** A stock Indy keeps rung 2,
-which already writes palette indices straight into the window surface and is
-fast there. There is no Indy here to test a change against, and the IRIS GL
-colour-index route needs a depth-12 visual SDL cannot name.
+**An 8-bit desktop gets hardware zoom on an O2 only.** CRM graphics have 24-bit
+visuals beside the 8-bit default one, and IRIS GL names one of them, so the probe
+goes ahead when `gversion()` starts with `GL4DCRM`. A stock Indy (`GL4DNP`) keeps
+rung 2, which writes palette indices straight into the window surface: there is
+no Indy here to test a change against, and the IRIS GL colour-index route needs a
+depth-12 visual SDL cannot name.
+
+**An O2's own default desktop is 8-bit.** Until this was tried on one, every O2
+figure in this file came from a machine set to a 24-bit desktop, and on the
+default one release 1.0 took the slowest path there is, in 256 fixed colours
+(SDL-CHANGES.md A11).
 
 ## Graphics mode report
 
@@ -1054,6 +1078,11 @@ and a run that is killed rather than quit — the usual end of a wedged session 
 would leave an empty log. The game's own messages (`warning: failed to open
 'tyrian.cfg'`, upstream's errors) still go to stderr; redirect both with
 `> dump.log 2>&1` if you want them interleaved.
+
+**For a figure worth writing down use `tools/bench/run.sh`** on the machine itself:
+it starts the demo by itself, sets Game Speed, and measures the same demo frames
+in every run, with the CPU time of the game and of the X server. The latter is
+what still tells two builds apart when both sit on the frame rate cap.
 
 Interval rate plus the running average since the first frame. No on-screen
 overlay on purpose — drawing into the game's 8-bit surface would cost frame time
@@ -1415,6 +1444,30 @@ what the offset in `sgi_lock_texture()` is for; see "8-bit palette output" and
 "Hardware zoom" above. All three rungs of the display ladder stay available in
 fullscreen — the alternative was falling back to the double-copy texture path
 exactly where the pixel count is highest.
+
+### `--modeswitch`: fullscreen in a lower video mode
+
+With `--modeswitch`, `compat/sgi_modeswitch.c` turns the game's `SDL_WINDOW_FULLSCREEN_DESKTOP` into a
+real mode change, to the smallest video format the scaler's picture fits in and
+the refresh rate nearest 60 Hz. SDL does the switch through the X server's
+SGI-VIDEO-CONTROL extension (SDL-CHANGES.md A9). Without the option nothing in
+this section runs.
+
+- **An O2 has 640x480.** Run on one: 2x goes to 640x480 and 3x to 1024x768, both at
+  60 Hz with the picture centred, and the desktop's 1280x1024 comes back.
+- **An Indy gets 1024x768 at best.** Newport has no progressive format below it,
+  so 1x to 3x switch and 4x stays in the desktop's mode.
+- **The format belongs to the X server and outlives the game**, which often ends
+  in a bare `exit(0)` (`keyboard.c`) or a crash, without `SDL_Quit()`. A child
+  forked during argument parsing waits on a pipe only the game holds open, and
+  restores the format when it closes. It waits as `/bin/sh`, because IRIX's
+  `killall` sends SIGKILL by default and would take a namesake with the game.
+  Tested with SIGTERM, SIGKILL, SIGSEGV and `killall opentyrian2000.bin`.
+- **`SDL_VIDEO_X11_SGIVC=all`** also offers formats the server cannot confirm the
+  monitor accepts; `=0` turns the extension off. iris needs `all`, because its X
+  server does not know its monitor.
+- `_SGI_SOURCE` at the top of that file is load-bearing: `XSGIvc.h` sizes its
+  structures with `NAME_MAX`, which `<limits.h>` hides under `-std=c99`.
 
 **When fullscreen misbehaves, the log now answers it in one line.**
 `report_geometry()` prints on every change of window size, scaler, scaling mode
@@ -1978,4 +2031,7 @@ Closed:
 - ~~dmedia (HAL2) audio wiring unverified~~ — works (driver `AL`, 11025 Hz / 1024
   samples / 1 ch / 16-bit). It produced two real bugs, both fixed: the OPL2
   livelock (below) and `SDL_GetTicks()` on a wrapping clock (PORTING.md Bug #8),
-  the latter being the cause of every unexplained freeze in this port.
+  the latter being the cause of every unexplained freeze in this port. A third
+  showed up only on a machine with *no* audio hardware, an O2 without its AV card:
+  a crash at startup, right after the `audio: driver` line (SDL-CHANGES.md A10).
+  `iris --noaudio` reproduces that situation.

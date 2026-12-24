@@ -10,13 +10,15 @@ Tyrian 2000 -- to IRIX 6.5 on MIPS, N32 ABI, big-endian.
 What you need
 -------------
 
-  * An SGI running IRIX 6.5. Built and tested on Indy-class hardware.
+  * An SGI running IRIX 6.5. Tested on an O2 and on an emulated Indy.
   * About 15 MB of disk space with the game data, 4 MB without.
   * X11 running. The game uses SDL's software renderer; no OpenGL is required.
+  * Sound is optional. Without audio hardware, for example on an O2 with no AV
+    card, the game says so at startup and runs silently.
 
-The 8-bit indexed display path is the native one here -- a stock Indy desktop is
-depth-8 PseudoColor and the game renders straight into it. A 24-bit desktop works
-too and the same binary covers both; it decides at startup.
+Both 8-bit and 24-bit desktops work, with the same binary; it decides at startup.
+On a stock Indy, whose desktop is 8-bit, the game renders straight into it. On an
+O2 the graphics hardware enlarges the picture, whatever the desktop's depth.
 
 
 What is in this archive
@@ -26,7 +28,6 @@ What is in this archive
   opentyrian.cfg       active configuration (2x scaler, centred)
   config/              alternative configurations, see below
   data/                Tyrian 2000 game data, 79 files
-                       (absent from the -nodata archive)
   INSTALL.txt          this file
   COPYING              GNU General Public License, version 2
 
@@ -55,11 +56,10 @@ and copy from there. The disc is ISO9660 with Rock Ridge, so the filenames
 arrive intact; if they look like OPENTYR.BIN;1 instead, the Rock Ridge
 extensions are not being read and you will need the chmod above.
 
-If you took the -nodata archive, put the Tyrian 2000 data files in that same
-directory. It must be the Tyrian 2000 set, not Tyrian 2.1: the 2.1 files have 29
-sound effects where this game expects 31, and it will stop at startup with
-"Unexpected data was read from a file." The quick test is whether tyrian5.lvl
-exists -- 2.1 has no fifth episode.
+If you use your own data files instead, they must be the Tyrian 2000 set, not
+Tyrian 2.1: the 2.1 files have 29 sound effects where this game expects 31, and
+it will stop at startup with "Unexpected data was read from a file." The quick
+test is whether tyrian5.lvl exists -- 2.1 has no fifth episode.
 
 
 Performance
@@ -91,7 +91,7 @@ need; the other modes stretch, and choosing one silently cost most of the
 performance.
 
 The game paces itself, and the cap is a *setting*, not a property of the machine:
-"Game Speed" in the options menu selects between roughly 14 and 49 fps. It is
+"Game Speed" in the options menu selects between roughly 14 and 60 fps. It is
 stored in tyrian.cfg, which this archive does not ship, so it persists across
 reinstalls.
 
@@ -99,7 +99,21 @@ Command-line flags worth knowing:
 
     ./opentyrian2000.bin -s     no sound at all
     ./opentyrian2000.bin --fps  report the frame rate to stdout
+    ./opentyrian2000.bin --modeswitch
+                                fullscreen in a lower video mode, see below
     ./opentyrian2000.bin -h     list every option
+
+--modeswitch makes fullscreen change the monitor to the smallest video mode the
+picture fits in, so it fills more of the screen at no cost to the game. The
+desktop's own mode comes back when the game ends, crashes included. An O2 goes
+down to 640x480. An Indy offers nothing below 1024x768, which is still enough for
+1x, 2x and 3x; 4x stays in the desktop's mode. Only modes the X server knows your
+monitor accepts are used. If the game says "no smaller mode fits" and you know
+better:
+
+    SDL_VIDEO_X11_SGIVC=all ./opentyrian2000.bin --modeswitch
+
+Tested on an O2; on an Indy only in an emulator.
 
 Everything this port prints goes to stdout, so a whole session can be captured
 with  ./opentyrian2000.bin --fps > dump.log 2>&1
