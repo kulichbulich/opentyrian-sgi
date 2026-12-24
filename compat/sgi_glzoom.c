@@ -17,10 +17,18 @@
  * that is the difference between 9.4 fps and 49.1 fps, i.e. between a native
  * 1280x800 picture being unusable and being playable.
  *
- * SCOPE: truecolor displays only. On an indexed display the existing
- * sgi_palette_direct_active() path already writes palette indices straight into
- * the window surface, works, and is fast; there is no Indy here to test a
- * change against, so it is left alone. See compat/sgi_hooks.h.
+ * SCOPE: truecolor displays, and the O2 whatever its desktop. An O2's default
+ * desktop is 8-bit, but its graphics (CRM) have 24-bit visuals beside it and
+ * IRIS GL takes one happily. Measured there (R10000 195 MHz, 8-bit desktop):
+ *
+ *      zoom   palette-direct path   this path
+ *      2x         52 fps              55 fps
+ *      3x         23 fps              46 fps
+ *      4x         18 fps              36 fps
+ *
+ * Any other indexed display keeps the sgi_palette_direct_active() path, which
+ * writes palette indices straight into the window surface: there is no Indy
+ * here to test a change against. See compat/sgi_hooks.h.
  *
  * WHY THE PROBE HAS TO RUN BEFORE THE WINDOW EXISTS, which is the awkward part
  * of this file: IRIS GL will not bind to just any window. Measured --
@@ -269,6 +277,19 @@ static Window window_parent(void)
 	return parent;
 }
 
+/* The graphics IRIS GL is running on, by the name its gversion() gives:
+   "GL4DCRM-6.5" on an O2, "GL4DNP-6.5" on an Indy. */
+static SDL_bool graphics_is_o2(void)
+{
+	char name[32] = "";
+	long (*p_gversion)(char *) = (long (*)(char *))dlsym(gl_lib, "gversion");
+
+	if (p_gversion != NULL)
+		p_gversion(name);
+
+	return SDL_strncmp(name, "GL4DCRM", 7) == 0 ? SDL_TRUE : SDL_FALSE;
+}
+
 /* --------------------------------------------------------------- the probe */
 
 void sgi_glzoom_probe(void)
@@ -316,9 +337,9 @@ void sgi_glzoom_probe(void)
 	}
 	screen = DefaultScreen(dpy);
 
-	/* Truecolor only -- see SCOPE at the top. An indexed desktop keeps the
-	   existing palette-direct path, which is already good there. */
-	if (DefaultDepth(dpy, screen) < 24)
+	/* See SCOPE at the top: an indexed desktop keeps the palette-direct path,
+	   except on an O2. */
+	if (DefaultDepth(dpy, screen) < 24 && !graphics_is_o2())
 	{
 		glz_log("display is depth %d, not truecolor -- palette path keeps it",
 		        DefaultDepth(dpy, screen));
