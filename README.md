@@ -184,6 +184,7 @@ data/tyrian2000/          freeware Tyrian 2000 data (79 files)
 tools/                    benchmark for a real SGI, guest profiling helpers for iris,
                           and mkiso-irix.sh
 release/                  INSTALL.txt template, and where the archive lands
+rse/                      RPM package for SGUG-RSE: spec, launcher, scripts
 doc/                      benchmark results, research notes
 lib/, build/              generated; both gitignored
 ```
@@ -209,6 +210,7 @@ Read these before changing anything:
 | [PORTING.md](PORTING.md) | the narrative: design rationale, every bug found and its fix |
 | [SDL-CHANGES.md](SDL-CHANGES.md) | what was changed in SDL2 and why, including which fixes form one chain |
 | [doc/BENCHMARK.md](doc/BENCHMARK.md) | frame rates on a real O2, the exact configuration, and how to repeat them |
+| [rse/README.md](rse/README.md) | the RPM package for SGUG-RSE: building, installing, what was tested |
 
 Three things in there that repeatedly cost time and are worth knowing up front:
 

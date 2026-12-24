@@ -221,6 +221,10 @@ tools/mkiso-irix.sh        # any release zip -> ISO9660+Rock Ridge CD image for 
 tools/bench/               # one measured run of the game's demo on an SGI (run.sh),
                             # the whole matrix (matrix.sh) and their two helpers;
                             # results and exact configuration in doc/BENCHMARK.md
+rse/                       # RPM package for SGUG-RSE: spec, launcher and the scripts
+                            # to fetch, check, build and time it (rse/README.md).
+                            # Builds from the GitHub archives of a tag, not from
+                            # this tree: a change here needs a release first
 tools/check-target-symbols.sh # binary's undefined symbols vs. the REAL machine's
                             # libraries -- the only way to catch `rld:
                             # unresolvable symbol` before it happens

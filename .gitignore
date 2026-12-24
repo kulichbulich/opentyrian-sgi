@@ -21,6 +21,11 @@
 /release/*.zip
 /release/*.iso
 
+# The SGUG-RSE package: source archives from rse/fetch-sources.sh, and the built
+# packages if someone puts them there.
+/rse/*.tar.gz
+/rse/*.rpm
+
 # `make sdl-patches` output. Generated on demand from the submodule, never
 # committed: the submodule is the record, and a checked-in copy would go stale
 # the first time someone commits there and forgets to regenerate.

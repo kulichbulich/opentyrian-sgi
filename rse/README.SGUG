@@ -1,0 +1,35 @@
+OpenTyrian2000 for IRIX, SGUG-RSE package
+=========================================
+
+Start the game with
+
+    /usr/sgug/bin/opentyrian2000
+
+in an X session. You do not need the SGUG environment to be set up for it.
+
+Settings and saved games are in $HOME/.config/opentyrian2000. The first start
+copies a default opentyrian.cfg there (2x picture, 640x400). Other examples are
+in @GAMEDIR@/config:
+
+    opentyrian-A-1x-center.cfg    320x200, the fastest
+    opentyrian-B-2x-center.cfg    640x400, the default
+    opentyrian-D-4x-center.cfg    1280x800
+
+You can also change the size in the game: Setup, Graphics, Scaler.
+
+Useful options (all of them: opentyrian2000 -h):
+
+    -s              no sound
+    --fps           print the frame rate
+    --modeswitch    fullscreen in the smallest video mode that fits
+
+Without audio hardware, for example on an O2 with no AV card, the game says so
+at startup and runs silently.
+
+The package contains its own SDL2 (a fork with changes for IRIX, linked
+statically), so it neither needs nor changes the SDL2 packages of SGUG-RSE.
+
+Source and bug reports: https://github.com/kulichbulich/opentyrian-sgi
+
+The Tyrian 2000 data files are freeware, distributed by permission of the
+original author.

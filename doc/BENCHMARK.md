@@ -49,6 +49,31 @@ O2 even when its desktop is 8-bit. Without it the game writes palette indices
 straight into the window, one byte a pixel, which is what the "hardware zoom off"
 column measures.
 
+## SGUG-RSE package
+
+The RPM package in [rse/](../rse/) against the release, on the same machine and
+the same day. Both are release 1.0 of the port, but the compiler and the flags
+differ:
+
+| | compiler | flags |
+| --- | --- | --- |
+| release | GCC 16.2.0, cross-compiled | `-O2 -g` |
+| package | GCC 9.2.0 of SGUG-RSE, on the O2 | `-O3 -g` |
+
+Median of three alternating rounds, in a window, range in brackets:
+
+| scaler | | release 1.0 | package | difference |
+| --- | --- | --- | --- | --- |
+| 2x | fps | **55.4** (55.1–55.7) | 52.6 (51.6–52.9) | −5 % |
+| 2x | CPU ms per frame | **13.7** (13.6–13.8) | 15.9 (15.7–16.2) | +16 % |
+| 4x | fps | **36.7** (36.3–36.8) | 33.3 (33.2–33.4) | −9 % |
+| 4x | CPU ms per frame | **14.4** (14.4–14.4) | 17.0 (17.0–17.0) | +18 % |
+
+The ranges do not overlap, so the package really is slower. How much of it is the
+compiler and how much the flags was not measured.
+
+The runs are those of `rse/compare.sh`, with the settings and the method below.
+
 ## Configuration
 
 | | |
