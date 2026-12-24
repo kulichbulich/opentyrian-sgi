@@ -503,6 +503,31 @@ when IRIX is patched.
 
 ---
 
+### Bug #12 (runtime): no audio hardware, no game
+
+Release 1.0 on an O2 without the AV card, which carries the audio codec: the last
+line is `audio: driver 'AL', … got 11025 Hz`, then a core file and `process or
+stack limit exceeded` on the console. That message is IRIX's for any access near
+address 0. The port pointer in SDL's audio driver had never been set: the driver
+took a failed `alSetParams()` for success and skipped opening the port.
+
+**Fix** in SDL (SDL-CHANGES.md A10): report the failure. The game then prints why
+and runs without sound.
+
+It had been seen before, under `iris --noaudio`, and put down to the emulator.
+
+### Bug #13 (runtime): 256 fixed colours on an O2's default desktop
+
+The follow-up to Bug #10. An O2 exports an 8-bit TrueColor visual too, but with
+masks SDL *can* name, RGB332, so it was accepted and won over PseudoColor. The
+picture was right apart from its colours, and slow: 21 fps at 2x.
+
+**Fix**: at depth 8 SDL tries PseudoColor first (A11), and on an O2 the hardware
+zoom no longer needs a 24-bit desktop, since its graphics offer 24-bit visuals
+beside the 8-bit one. 2x runs at 55 fps.
+
+---
+
 ## 1. Prerequisites
 
 - The cross toolchain at
@@ -718,7 +743,7 @@ unknowns — the binary has not yet been run inside the emulated Indy:
   44.1 kHz starves the main thread into a livelock (§7, `AUDIO_RATE`), and
   `SDL_GetTicks()` on a wrapping clock destroyed runs outright (Bug #8).
 - **X11 is dlopen'd, not linked**: `SDL_VIDEO_DRIVER_X11_DYNAMIC` is set (SDL calls
-  `dlopen("libX11.so")`/`dlopen("libXext.so")` at runtime instead of linking them
+  `dlopen("libX11.so.1")`/`dlopen("libXext.so")` at runtime instead of linking them
   directly). `dlopen` itself resolves against `libc.so` (confirmed via `configure`:
   "checking for dlopen in -lc... yes"), so no extra link flag is needed, but this
   means the target's runtime library path must actually contain those `.so` files

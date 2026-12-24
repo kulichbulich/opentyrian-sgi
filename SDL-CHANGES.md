@@ -3,7 +3,7 @@
 Every modification this port relies on in SDL2, and why it exists.
 
 **Why this file exists.** The changes themselves live in the
-`external/sdl2-irix` submodule as eleven commits on branch `irix-opentyrian`,
+`external/sdl2-irix` submodule as fifteen commits on branch `irix-opentyrian`,
 one logical fix each (C1 is two, see §C1), and `git diff upstream/main...irix-opentyrian` will always tell
 you exactly what they are. What a diff *cannot* tell you is that A2, A4, A5 and
 A6 are one chain rather than four independent fixes, that each was hidden behind
@@ -35,6 +35,10 @@ submodule root.
 | A5 | `video/x11/SDL_x11modes.c` | do not select a visual SDL cannot name | 8-bit |
 | A6 | `video/x11/SDL_x11modes.c` | stop discarding screens whose mode is indexed | 8-bit |
 | A7 | `video/x11/SDL_x11window.{c,h}` | legacy fullscreen: undecorate and move/resize, instead of a reparent the WM answers by unmapping the window | fullscreen under a non-EWMH WM |
+| A8 | `configure{.ac,}` | `dlopen` `libX11.so.1`, the name the game links, not `libX11.so` | one copy of Xlib in the process instead of two |
+| A9 | `video/x11/SDL_x11modes.{c,h}`, `SDL_x11dyn.{c,h}`, `SDL_x11sym.h`, `configure{.ac,}`, `SDL_config.h.in` | display modes and refresh rate through SGI-VIDEO-CONTROL | `--modeswitch` |
+| A10 | `audio/dmedia/SDL_irixaudio.c` | report a sound device that cannot be opened instead of playing into a port that does not exist | **a machine without audio hardware** — crash at startup |
+| A11 | `video/x11/SDL_x11modes.c` | at 8 bpp prefer a palette to RGB332 | 8-bit on an O2 |
 | B | `video/x11/*`, `video/SDL_video.c` | startup diagnostics, not fixes — see §B | debugging |
 | C1 | `events/SDL_quit.c` | cast signal handlers to the handler type of IRIX's headers | any C23 build on IRIX (GCC 15 and later default to it) |
 | C2 | `stdlib/SDL_getenv.c` | guard `unsetenv()` with `#if defined(HAVE_UNSETENV)` | any build on IRIX |
@@ -60,20 +64,20 @@ is required on every display depth and on real hardware — it was the cause of
 every unexplained freeze in this port. **A1 is required to build.**
 
 **Commit order matters and is not the numeric order.** The branch runs
-A1, A3, A2, A5, A6, A4, B, C1, C2, A7, C1: infrastructure first, then the bug that
+A1, A3, A2, A5, A6, A4, B, C1, C2, A7, C1, A8, A9, A10, A11: infrastructure first, then the bug that
 affects everything, then the 8-bit chain in the order each uncovered the next,
 then the non-fixes. Keep that shape when rebasing — it is what makes the chain
 legible, and B stays ahead of C1/C2 so the diagnostics can be dropped in one
-step. A7 came last of the fixes; it touches none of the others. Only the second
-C1 commit, the C23 follow-up, sits after it.
+step. A7 touches none of the others. After it come the second C1 commit, the C23
+follow-up, and A8 to A11 in numeric order.
 
 **A7 is not part of that chain** and is not about 8-bit either: it is fullscreen
 under any window manager that does not advertise `_NET_WM_STATE`, which on this
 target means 4Dwm. Like everything else here it was committed only after it had
 run on the real machine — two earlier attempts had not, and both were wrong.
 
-**Generic versus IRIX-specific.** A2, A4 and A5 are generic X11 backend bugs and
-are the real upstream candidates; C1 and C2 are IRIX-only and belong to nobody
+**Generic versus IRIX-specific.** A2, A4, A5 and A11 are generic X11 backend bugs
+and are the real upstream candidates; C1 and C2 are IRIX-only and belong to nobody
 else; B is neither. The distinction used to be expressed structurally — generic
 fixes in the vendored tree, IRIX-specific ones as `sed -i` against a working copy
 — and is now simply recorded per commit. See §C for why that changed.
@@ -103,7 +107,7 @@ git -C external/sdl2-irix fetch upstream
 git -C external/sdl2-irix rebase upstream/main
 ```
 
-Expect conflicts in A4 (three files) and in A5/A6 (two separate edits to one
+Expect conflicts in A4 (three files) and in A5/A6/A9/A11 (separate edits to one
 file). That is the point: they surface as conflicts instead of vanishing.
 
 ---
@@ -404,6 +408,104 @@ meant to rebase cleanly onto upstream.
 
 **Generic, not IRIX-specific**: any window manager without `_NET_WM_STATE`
 support takes this path. An upstream candidate alongside A2, A4 and A5.
+
+### A8. `configure.ac`, `configure` — one Xlib in the process, not two
+
+SDL loaded `libX11.so` while the game's own DT_NEEDED says `libX11.so.1`. It is
+one file, but IRIX's `rld` goes by name and loads it twice, each copy with its
+own globals: `dlopen` of the two names gives two `XOpenDisplay` addresses and two
+`_Xdebug` addresses, 0x168000 apart. Everything else in the process, `libgl.so`,
+`libXext.so` and `libXsgivc.so` included, asks for `libX11.so.1`.
+
+**This does not cure the IRIS GL hang** described in CLAUDE.md ("Two Xlibs").
+With A8 there is one Xlib, and `GLXgetconfig` after SDL's video initialisation
+still never returns (`tools/spike/zoom_sdlorder sdl` in iris, with and without
+the program's own `dlopen("libX11.so")`). So the second copy is not the cause, or
+not the only one, and the game must keep probing IRIS GL before SDL starts.
+
+`configure` is edited by hand to match `configure.ac`; it is not regenerated, so
+that the diff stays readable.
+
+### A9. `src/video/x11/SDL_x11modes.c` — display modes through XSGIvc
+
+IRIX has neither XRandR nor XF86VidMode, so SDL knew one mode, the desktop's, at
+0 Hz. The X server's own interface is the SGI-VIDEO-CONTROL extension
+(`libXsgivc.so`, what `xsetmon` uses). It is a separate `SGIVC` module in
+`SDL_x11sym.h`, so a machine without the library loses modes and nothing else.
+
+The idea and the choice of calls come from technomancer's SDL2-irix branch
+(github.com/techomancer/SDL, commit `6972ad003`, zlib licence). The code is
+separate: that branch is SDL 2.33, whose mode handling is different.
+
+What is not obvious from the diff:
+
+- **The X screen keeps its size.** Loading a format changes the video timing, so
+  a smaller format shows a *part* of the screen, and the window has to be there.
+- **On Newport that part is the bottom one.** For a 768-line format the server
+  sets the TOPSCAN register to 255 and scanout starts at line 256, while the
+  channel's source rectangle still claims 0,0 1280x1024. Hence the `ng1` special
+  case. Measured in iris, on SGI's X server driving an emulated Newport.
+- **Interlace is recognised by its rate.** Newport's NTSC and PAL formats report
+  one field per frame, but 30 and 25 Hz; anything under 45 Hz is left out.
+- **Only formats the monitor is known to accept are offered.** A server that does
+  not know its monitor offers none. `SDL_VIDEO_X11_SGIVC=all` lifts the filter,
+  `=0` turns the whole thing off.
+- **The format belongs to the X server and outlives the program.** SDL restores
+  it in `SDL_Quit()`; the game does not always get there, which is what the
+  child process in `compat/sgi_modeswitch.c` is for.
+
+Formats on Newport (`ng1`, XSGIvc 1.3): 1024x768 at 60 and 70 Hz, 1280x1024 at
+50, 60, 72 and 76 Hz. There is no 640x480.
+
+### A10. `src/audio/dmedia/SDL_irixaudio.c` — a sound device that cannot be opened
+
+An O2 has its audio codec on the AV card, and the card may be missing (`hinv`
+then says `Video: MVP … with no AV Card or Camera` and lists no audio
+processor). `alSetParams()` fails there, and `DMEDIA_OpenDevice()` recorded that
+failure as
+
+```c
+valid = (alSetParams(AL_DEFAULT_OUTPUT, &audio_param, 1) < 0);
+```
+
+that is, as success. The loop that opens the port was skipped, the function
+returned 0, and the audio thread called `alWriteFrames()` on whatever `malloc()`
+had left in the port's place. Every build up to release 1.0 died that way on such
+a machine, right after the `audio: driver 'AL'` line. It is an error now, and the
+game goes on without sound:
+
+```
+error: SDL failed to open audio device: Couldn't set the audio output rate: unable to access audio driver
+```
+
+The console and the core file both mislead. IRIX prints `process or stack limit
+exceeded` for *any* access near address 0, because it first tries to grow the
+stack down to it; and the main thread is usually inside `sbrk()`, which has
+nothing to do with it. `iris --noaudio` reproduces the crash.
+
+Three more in the same function:
+
+- A port that could not be opened was retried forever in the same sample format.
+- The private structure was not cleared. When a later step fails, SDL calls
+  `DMEDIA_CloseDevice()`, which closes a port and frees a buffer.
+- `AL_RATE` is a 32.32 fixed-point number, and only its integer half was set. The
+  fraction came from the stack. Now `alIntToFixed()`.
+
+The last two are right in technomancer's version of the file, which is how they
+were noticed.
+
+### A11. `src/video/x11/SDL_x11modes.c` — at 8 bpp a palette beats RGB332
+
+A5 skips a visual SDL cannot name, which was enough on Newport: its 8-bit
+TrueColor visual has BGR233 masks. An O2 (CRM graphics) also offers an 8-bit
+TrueColor visual on its default 8-bit desktop, and there the masks *are* RGB332,
+so A5 lets it through and TrueColor still wins over PseudoColor. The game then
+ran in 256 fixed colours, and on its slowest path, a colour conversion of every
+pixel.
+
+At depth 8 the PseudoColor visual is now tried first. The game itself does not
+get that far on an O2 any more, since `compat/sgi_glzoom.c` picks a 24-bit visual
+there, but `SGI_NO_GL_ZOOM=1` and every other SDL program do.
 
 ---
 
