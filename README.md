@@ -22,7 +22,7 @@ making a [CD image](#cd-images).
 
 It was tested on a real SGI O2 (R10000, IRIX 6.5.22m) and, with sound, on an Indy
 emulated by [iris](https://github.com/techomancer/iris) (R4400, IRIX 6.5.22m, 24-bit
-and 8-bit desktop). It has not been run on a real Indy yet. The
+and 8-bit desktop). The
 [release notes](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.1)
 list what was checked on each.
 
