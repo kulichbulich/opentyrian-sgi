@@ -64,7 +64,9 @@ OPT_FLAGS  = -O0 -g3
 else ifeq ($(BUILD_TYPE),release)
 TARGET     = opentyrian2000.bin
 OBJDIR     = $(BUILD_ROOT)/obj
-OPT_FLAGS  = -O2 -g
+# From opt-flags.sh, which the SDL scripts use too: -O3 with LTO where the compiler
+# has it, else -O2. `make OPT_FLAGS="-O2 -g"` overrides.
+OPT_FLAGS := $(shell $(PROJECT_ROOT)/opt-flags.sh $(CC)) -g
 else
 $(error BUILD_TYPE must be 'release' or 'debug', not '$(BUILD_TYPE)')
 endif
@@ -718,8 +720,6 @@ endif
 	@# top-level directory -- unpacking must not scatter 80 files into someone's
 	@# cwd. The archives are written to RELEASE_DIR with an absolute path.
 	@cd "$(RELEASE_STAGE_DIR)" && zip -q -r "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_NAME)"
-	@echo
-	@echo "Release $(RELEASE_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)) in release/:"
 	@# Plain ustar, which IRIX tar reads. Owner 0:0 because root's tar on IRIX
 	@# restores the recorded owner, and the uid of whoever built this means nothing
 	@# there. gzip runs on its own rather than in a pipe, where make would not see
@@ -728,6 +728,8 @@ endif
 	     --mode='u=rwX,go=rX' -C "$(RELEASE_STAGE_DIR)" \
 	     -cf "$(RELEASE_DIR)/$(RELEASE_NAME).tar" "$(RELEASE_NAME)"
 	@gzip -9 -n "$(RELEASE_DIR)/$(RELEASE_NAME).tar"
+	@echo
+	@echo "Release $(RELEASE_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)) in release/:"
 	@echo "  $(RELEASE_NAME).zip     $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)"
 	@echo "  $(RELEASE_NAME).tar.gz  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).tar.gz" | cut -f1)"
 

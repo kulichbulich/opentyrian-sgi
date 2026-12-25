@@ -52,7 +52,7 @@ cp "${NET_SRC}/SDLnet.c" \
 echo "==> Cross-compiling libSDL2_net.a"
 cd "${VENDOR}"
 INC="-I${SDL2_STAGE}/include/SDL2 -I. -I${USRROOT}/include"
-NETCFLAGS="${ABIFLAGS} -O2 -DNDEBUG ${INC}"
+NETCFLAGS="${ABIFLAGS} ${OPT_FLAGS} -DNDEBUG ${INC}"
 for f in SDLnet SDLnetUDP SDLnetTCP SDLnetselect; do
   echo "    CC  ${f}.c"
   "${CC}" ${NETCFLAGS} -c -o "${f}.o" "${f}.c"

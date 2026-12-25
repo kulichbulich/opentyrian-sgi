@@ -51,7 +51,14 @@ export NM="${CROSS}nm"
 # IRIX N32 libraries live in lib32.  MIPS on IRIX is BIG-ENDIAN.
 export ABIFLAGS="-mabi=n32"
 export CPPFLAGS="-I${USRROOT}/include -I${USRROOT}/include/X11"
-export CFLAGS="${ABIFLAGS} -O2 -I${USRROOT}/include"
+# Shared with the Makefile; set OPT_FLAGS in the environment to override.
+: "${OPT_FLAGS:=$("${PROJECT_ROOT}/opt-flags.sh" "${CC}")}"
+case "${OPT_FLAGS}" in
+*-flto*)
+    # An archive of LTO objects needs its index written by the compiler's wrappers.
+    export AR="${CROSS}gcc-ar" RANLIB="${CROSS}gcc-ranlib" NM="${CROSS}gcc-nm" ;;
+esac
+export CFLAGS="${ABIFLAGS} ${OPT_FLAGS} -I${USRROOT}/include"
 export CXXFLAGS="${CFLAGS}"
 export LDFLAGS="${ABIFLAGS} -L${USRROOT}/lib32 -Wl,-rpath-link,${USRROOT}/lib32"
 
@@ -68,6 +75,7 @@ export BUILD_ROOT="${PROJECT_ROOT}/build"
 export DATA_DIR="${PROJECT_ROOT}/data"
 
 echo "[cross-env] CC=${CC}"
+echo "[cross-env] OPT_FLAGS=${OPT_FLAGS}"
 echo "[cross-env] SYSROOT=${USRROOT}"
 echo "[cross-env] SDL2_STAGE (lib/)=${SDL2_STAGE}"
 echo "[cross-env] BUILD_ROOT (build/)=${BUILD_ROOT}"

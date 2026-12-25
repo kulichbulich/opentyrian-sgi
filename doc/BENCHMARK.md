@@ -1,6 +1,7 @@
 # Benchmark on a real SGI O2
 
-Measured on 24 December 2026 with [tools/bench/](../tools/bench/).
+Measured on 24 December 2026 with [tools/bench/](../tools/bench/). Release 1.0,
+unless a section says otherwise.
 
 ## Results
 
@@ -48,6 +49,36 @@ window (53.9 to 56.1) and 2x without sound (59.0 to 61.1).
 O2 even when its desktop is 8-bit. Without it the game writes palette indices
 straight into the window, one byte a pixel, which is what the "hardware zoom off"
 column measures.
+
+## Release 1.1
+
+Release 1.1 draws the same way as 1.0 but is built with other compiler flags
+(`opt-flags.sh`). Measured on 25 December 2026 on the same O2, this
+time with a 1024x768 desktop, so these figures are for comparing with each other
+and not with the tables above. All at 3x.
+
+CPU time per frame of the game and the X server, mean of four rounds in a window.
+Everything is built by GCC 16.2.0 for MIPS III, and all but release 1.0 with LTO:
+
+| flags | CPU ms per frame | against 1.0 | frames per second |
+| --- | --- | --- | --- |
+| release 1.0 (`-O2`, no LTO) | 14.00 | | 46.9 |
+| `-O2` | 13.62 | −2.6 % | 47.5 |
+| `-O3` | 13.66 | −2.4 % | 47.6 |
+| `-O2 -funroll-loops` | 13.15 | −6.0 % | 48.9 |
+| `-O3 -funroll-loops`, generic tuning | 12.88 | −8.0 % | 49.7 |
+| **`-O3 -funroll-loops`, R5000 tuning: release 1.1** | **12.71** | **−9.2 %** | **50.0** |
+
+The flags of 1.1 against release 1.0 in other modes, mean of two rounds:
+
+| | CPU ms per frame | frames per second |
+| --- | --- | --- |
+| window | 13.93 → 12.84 | 47.1 → 49.7 |
+| fullscreen | 13.71 → 12.94 | 47.6 → 49.3 |
+| hardware zoom off | 33.95 → 33.69 | 23.5 → 23.7 |
+
+These runs measured the demo's frames 80 to 700, with a start at 80 so that every
+build begins at the same line of the counter (`FIRST=80` for `run.sh`).
 
 ## SGUG-RSE package
 

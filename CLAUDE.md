@@ -164,7 +164,7 @@ POSIX equivalent of `${BASH_SOURCE[0]}`, so it takes `PROJECT_ROOT` from `$HERE`
 which every script that sources it already computes, and falls back to `$PWD`.
 
 There is no test suite; correctness is verified by building cleanly (0
-warnings expected, per PORTING.md) and running the resulting binary inside the
+warnings expected at `-O2`, see "Optimisation flags" for LTO) and running the resulting binary inside the
 emulator (see "Deploying and running" below).
 
 ## Architecture / Directory Layout
@@ -177,7 +177,9 @@ external/sdl2-irix/        # SUBMODULE -> our fork of the IRIX SDL2 port,
                             # branch irix-opentyrian, 15 commits over upstream
 external/sdl2_net/         # vendored + frozen SDL_net sources (see its
                             # PROVENANCE.md); Stage 1b copies these
-cross-env.sh              # toolchain + path config, sourced by every script/Makefile
+cross-env.sh              # toolchain + path config, sourced by the two SDL scripts
+opt-flags.sh              # the optimisation flags for a given compiler, one place
+                            # for all three stages -- see "Optimisation flags"
 build-sdl2.sh              # Stage 1  -> cross-builds static libSDL2.a into lib/
 build-sdl2_net.sh          # Stage 1b -> vendors + cross-builds static libSDL2_net.a into lib/
 Makefile                   # Stage 2  -> compiles opentyrian2000-master/src against lib/
@@ -267,13 +269,13 @@ Four such edits exist, all in the "this port only does Center" decision below
 | `video.c` | `scaling_mode` defaults to `SCALE_CENTER`, and `set_scaling_mode_by_name()` ignores its argument |
 | `config.c` | the built-in default scaler is `"2x"`, not the `"Scale2x"` this build no longer has |
 
-Keep it that way: a *fix* that could live in `compat/` and does not is a
-regression, and `git diff` on that directory should stay short enough to read
 The fifth is a fix with no seam either: ten loops in `mainint.c`, `menus.c`,
 `opentyr.c`, `tyrian2.c` and `xmas.c` kept the last mouse position in a `Uint16`
 local, which is wrong as soon as the pointer is left of or above the picture
 (PORTING.md, Bug #14).
 
+Keep it that way: a *fix* that could live in `compat/` and does not is a
+regression, and `git diff` on that directory should stay short enough to read
 in one go.
 
 ## Where the SDL2 changes live
@@ -1795,64 +1797,45 @@ links against (`-lX11 -lXext -laudio -ldmedia -lpthread -lm -lsocket -lnsl`) —
 fully static binary is therefore not achievable from this sysroot regardless of
 Makefile flags. See PORTING.md §0 for the verified `ls`/`nm` evidence.
 
-## Optimisation flags: why there is no LTO
+## Optimisation flags
 
-**`-flto` is not available in this toolchain, and it is not a decision anyone
-made here.** Verified rather than assumed:
+`opt-flags.sh <compiler>` prints them, for all three stages: `cross-env.sh` asks it
+for SDL2 and SDL_net, the Makefile for the game. `OPT_FLAGS` overrides it, in the
+environment of the two scripts and on make's command line. What it prints depends
+on the compiler:
 
-```
-$ mips-sgi-irix6n32-gcc --version
-mips-sgi-irix6n32-gcc (GCC) 15.2.0        # and: --disable-lto
-$ mips-sgi-irix6n32-gcc -mabi=n32 -flto -c a.c
-cc1: error: LTO support has not been enabled in this configuration
-```
+- **GCC 16 with LTO** ([SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain)):
+  `-O3 -funroll-loops`, LTO and R5000 tuning, still MIPS III. This is what release
+  1.1 is built with.
+- **Anything else**: `-O2`, what release 1.0 used. The default `TOOL` is such a
+  compiler: its GCC 15.2 is configured with `--disable-lto`, and its binutils
+  2.20.1 has no plugin support, so LTO could not see into `libSDL2.a` anyway.
 
-There is no `lto1` backend and no `liblto_plugin.so` under `libexec/`. So the
-first blocker is that GCC itself was configured without it.
+**So a release needs `TOOL=` set for all three stages**, or it is quietly an `-O2`
+build. `cross-env.sh` prints the flags it uses.
 
-**The second blocker is the one that matters, because it cannot be fixed by
-rebuilding GCC.** The linker is:
+Measured on the R10000 O2 on 2026-12-25, CPU time per frame of the game and the X
+server at 3x against release 1.0 (14.00 ms), GCC 16.2, LTO in every row:
 
-```
-$ mips-sgi-irix6n32-ld --version
-GNU ld (GNU Binutils) 2.20.1.20100303     # 2010
-$ mips-sgi-irix6n32-ld --help | grep -c plugin   # 0
-$ mips-sgi-irix6n32-ar --help | grep -c plugin   # 0
-```
-
-**2.20.1 is the last binutils that supports IRIX targets** — later releases
-dropped them, so upgrading is not an option, and plugin-based LTO needs `ld`,
-`ar` *and* `ranlib` able to call back into the compiler for the IR. What remains
-is GCC's non-plugin path through `collect2`/`lto-wrapper`, which cannot see LTO
-objects inside static archives — and `libSDL2.a` and `libSDL2_net.a` are exactly
-that. It would therefore cover the ~50 game objects and nothing across the SDL
-boundary.
-
-**And the expected payoff is small, for reasons this project has already
-measured.** Where the time actually goes:
-
-- `nn_32` was 44% of sampled gameplay instructions — and it is reached through a
-  function pointer in the `scalers[]` table, which cross-TU inlining does not
-  see. It is also already hand-rewritten, and the measurement that followed is
-  the important part: halving its instruction count bought +11%, because the
-  cost is **bytes moved, not instructions executed**. Two independent changes
-  both landed on exactly +11%.
-- OPL2 synthesis in `opl.c` is self-contained and already at `-O2`.
-- The present path is a memcpy-shaped problem, which is why removing a copy
-  (`direct_surface_target()`) was worth far more than any instruction-level work.
-
-LTO is an instruction-level optimisation. The evidence here says that is not the
-lever.
-
-### What *is* available, if this comes up again
-
-Neither is enabled; both are one-line experiments, and neither has been measured.
-
-| lever | note |
+| flags | CPU time |
 | --- | --- |
-| `-O3` | works, untested. Cheapest A/B available. |
-| `-march`/`-mtune` | **the Makefile passes neither.** The n32 ABI forces the default up to MIPS III — confirmed in the ELF header: `Flags: 0x20000027, ..., abi2, mips3`. An O2's R5000/R10000 is MIPS IV, and `-march=mips4` is accepted. But that binary will not run on an R4400 Indy, which is this port's stated target, so it would have to be an opt-in knob and never a default. |
-| PGO (`-fprofile-generate` / `-fprofile-use`) | independent of LTO and would work — at the cost of running instrumented on the target and carrying `.gcda` files back. |
+| `-O2` | −2.6 % |
+| `-O3` | −2.4 % |
+| `-O2 -funroll-loops` | −6.0 % |
+| `-O3 -funroll-loops`, no `-mtune` | −8.0 % |
+| `-O3 -funroll-loops -mtune=r5000 -fno-schedule-insns` | **−9.2 %** |
+
+- **Unrolling is what helps**; `-O3` without it is no better than `-O2`.
+- **`-march=mips4` gained nothing measurable**, and does not run on an R4x00 Indy.
+- **The palette path gains nothing** (3x without the hardware zoom: 33.95 against
+  33.69 ms). Its cost is bytes moved, not instructions, as "The replaced
+  nearest-neighbour scaler" says.
+- PGO is not used, by decision.
+
+With LTO the link prints some fifty warnings, nearly all `-Wmaybe-uninitialized` in
+SDL. The two in the game, `-Wstringop-overflow` on `mapPlanet[]` in `tyrian2.c`, are
+about a count that comes from the data files. "0 warnings" is what the game's own
+files compile with at `-O2`; SDL never did.
 
 ## Debugging with GDB (via iris's GDB stub) in VS Code
 
