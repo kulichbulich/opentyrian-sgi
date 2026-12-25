@@ -10,15 +10,24 @@ showing the 8-bit indexed display path](doc/images/emulator-screen.png)
 ![The game in a window on a real SGI O2](doc/images/o2-hardware.png)
 
 **Current release: [1.1](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.1)**
-(2026-12-25). On the SGI itself, unpack the `.tar.gz` with what IRIX comes with:
+(2026-12-25). Install the `.tardist` on the SGI as root, and start the game as any
+user:
+
+```sh
+inst -a -f opentyrian2000_v1.1.tardist
+opentyrian2000
+```
+
+`inst -a -R opentyrian2000` removes it. To install by hand instead, unpack the
+`.tar.gz` with what IRIX comes with and follow the `INSTALL.txt` in the new
+directory:
 
 ```sh
 gzcat opentyrian2000_v1.1.tar.gz | tar xf -
 ```
 
-and follow the `INSTALL.txt` in the new directory. The `.zip` holds the same
-files, for unpacking on another machine (IRIX comes without `unzip`) or for
-making a [CD image](#cd-images).
+The `.zip` holds the same files, for unpacking on another machine (IRIX comes
+without `unzip`) or for making a [CD image](#cd-images).
 
 It was tested on a real SGI O2 (R10000, IRIX 6.5.22m) and, with sound, on an Indy
 emulated by [iris](https://github.com/techomancer/iris) (R4400, IRIX 6.5.22m, 24-bit
@@ -189,15 +198,16 @@ git tag -a 1.1 -m "release 1.1"
 make release
 ```
 
-Produces two archives with the same files in `release/`, named after the tag:
+Produces three archives with the same files in `release/`, named after the tag:
 
 ```
 release/opentyrian2000_v1.1.zip          binary, config, data, INSTALL.txt, COPYING
 release/opentyrian2000_v1.1.tar.gz       the same, for unpacking on IRIX
+release/opentyrian2000_v1.1.tardist      a package for IRIX's own installer, inst
 ```
 
-Each unpacks into a single directory of its own name, and carries a generated
-`INSTALL.txt`. The executable inside stays `opentyrian2000.bin`, which is what
+The first two unpack into a single directory of their own name, and carry a
+generated `INSTALL.txt`. The executable inside stays `opentyrian2000.bin`, which is what
 every instruction in this project refers to.
 
 The version is taken from the tag and compiled in, so a running binary says what
@@ -212,6 +222,20 @@ sgi: SDL2 2.0.14, submodule 1be5825
 does not match the recorded pointer — a release nobody can rebuild is worse than
 no release. `ALLOW_DIRTY=1` overrides for a dry run, and the resulting version
 carries git's `-dirty` suffix so the archives cannot be mistaken for real ones.
+
+### inst packages
+
+`make release` makes the `.tardist` from the zip, on the PC. The script takes the
+zip of an older release as well:
+
+```sh
+tools/mktardist-irix.py release/opentyrian2000_v1.0.zip     # -> release/…v1.0.tardist
+```
+
+The package installs the game and its data into
+`/usr/local/share/games/opentyrian2000` and a start script,
+`/usr/bin/opentyrian2000`, that keeps settings and saved games in each user's
+`~/.config/opentyrian2000`. A newer package upgrades an older one.
 
 ### CD images
 
@@ -243,8 +267,8 @@ opentyrian2000-master/    vendored game source; almost untouched, see below
 config/                   ready-made opentyrian.cfg variants for perf testing
 data/tyrian2000/          freeware Tyrian 2000 data (79 files)
 tools/                    benchmark for a real SGI, guest profiling helpers for iris,
-                          and mkiso-irix.sh
-release/                  INSTALL.txt template, and where the archives land
+                          mktardist-irix.py and mkiso-irix.sh
+release/                  templates for the archives, and where the archives land
 rse/                      RPM package for SGUG-RSE: spec, launcher, scripts
 doc/                      benchmark results, research notes
 lib/, build/              generated; both gitignored

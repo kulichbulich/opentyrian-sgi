@@ -1,0 +1,19 @@
+#!/bin/sh
+# Start OpenTyrian2000 @VERSION@, installed with inst.
+#
+# The game keeps its settings and saved games in the directory it is started
+# from. This gives every user their own, the one the SGUG-RSE package uses too.
+if [ -n "$XDG_CONFIG_HOME" ]; then
+    conf="$XDG_CONFIG_HOME/opentyrian2000"
+else
+    conf="$HOME/.config/opentyrian2000"
+fi
+[ -d "$conf" ] || mkdir -p "$conf"
+cd "$conf" || exit 1
+
+# IRIX's own X11 and graphics libraries, also in a shell where SGUG-RSE has put
+# its own first: with those the hardware zoom would be lost.
+LD_LIBRARYN32_PATH=/usr/lib32:/lib32
+export LD_LIBRARYN32_PATH
+
+exec "@TYRIAN_DIR@/opentyrian2000.bin" "$@"

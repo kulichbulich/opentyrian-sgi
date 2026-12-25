@@ -14,12 +14,13 @@
 /opentyrian2000-debug.bin
 /opentyrian2000-debug.lst
 
-# `make release` output. release/ is a tracked directory -- INSTALL.txt.in lives
+# `make release` output. release/ is a tracked directory -- the templates live
 # there -- but the archives it produces are build products and can be several MB.
 # The .iso is tools/mkiso-irix.sh's default output path for an archive that
 # lives here, and is larger still.
 /release/*.zip
 /release/*.tar.gz
+/release/*.tardist
 /release/*.iso
 
 # The SGUG-RSE package: source archives from rse/fetch-sources.sh, and the built

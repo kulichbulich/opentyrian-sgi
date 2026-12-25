@@ -645,9 +645,9 @@ sgi_deploy: deploy
 # the guest (or the real Indy) is currently running from, and blowing it away as
 # a side effect of rebuilding would be a nasty surprise. Remove it by hand.
 # --- Release packaging --------------------------------------------------------
-# Build a tagged release and pack it twice, game data included: a .zip, and a
+# Build a tagged release and pack it three times, game data included: a .zip, a
 # .tar.gz with the same files for unpacking on the SGI itself, because IRIX comes
-# with gzip and tar but without unzip. There used to be a zip without the data;
+# with gzip and tar but without unzip, and a .tardist for inst. There used to be a zip without the data;
 # its name is only still mentioned below so that a leftover of the same version
 # gets cleared away.
 #
@@ -666,7 +666,7 @@ sgi_deploy: deploy
 # build/ holds disposable working state and never a final deliverable -- the
 # archives are the deliverables, so they belong outside it.
 #
-# release/ therefore holds both a tracked source file (INSTALL.txt.in) and
+# release/ therefore holds both tracked templates (*.in) and
 # generated archives; .gitignore covers the latter by pattern.
 RELEASE_DIR       = $(PROJECT_ROOT)/release
 RELEASE_STAGE_DIR = $(BUILD_ROOT)/release
@@ -728,10 +728,15 @@ endif
 	     --mode='u=rwX,go=rX' -C "$(RELEASE_STAGE_DIR)" \
 	     -cf "$(RELEASE_DIR)/$(RELEASE_NAME).tar" "$(RELEASE_NAME)"
 	@gzip -9 -n "$(RELEASE_DIR)/$(RELEASE_NAME).tar"
+	@# For IRIX's own installer. Made from the zip above, so that all three carry
+	@# the same files.
+	@$(PROJECT_ROOT)/tools/mktardist-irix.py -f --tyrian-dir "$(TYRIAN_DIR)" \
+	     "$(RELEASE_DIR)/$(RELEASE_NAME).zip" >/dev/null
 	@echo
 	@echo "Release $(RELEASE_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)) in release/:"
 	@echo "  $(RELEASE_NAME).zip     $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)"
 	@echo "  $(RELEASE_NAME).tar.gz  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).tar.gz" | cut -f1)"
+	@echo "  $(RELEASE_NAME).tardist $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).tardist" | cut -f1)"
 
 #
 # Removes BOTH build types, not just the one BUILD_TYPE currently names --

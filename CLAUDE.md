@@ -60,7 +60,7 @@ make                   # Stage 2  -> opentyrian2000.bin      (the game, network 
 make debug             #          -> opentyrian2000-debug.bin (-O0 -g3, asserts on)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
 make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
-make release           #          -> a .zip and a .tar.gz in release/ (needs a tag)
+make release           #          -> a .zip, .tar.gz and .tardist in release/ (needs a tag)
 ```
 
 `build-sdl2.sh` fails with the exact `git submodule` command to run if the
@@ -210,7 +210,8 @@ compat/sgi_modeswitch.c    # --modeswitch: fullscreen in a lower video mode, and
                             # child process that gives the desktop its own back
 compat/sgi_version.c       # the startup version banner; the only TU that includes
                             # the generated build/obj/sgi_version.h
-release/                   # INSTALL.txt.in template (tracked) AND the archives
+release/                   # templates of the texts and the .tardist start script
+                            # (*.in, tracked) AND the archives
                             # `make release` writes here (gitignored by pattern).
                             # The archives are deliverables, so they deliberately do
                             # not live under build/; only their staging tree does.
@@ -220,6 +221,8 @@ tools/iris-sample.sh       # samples the guest's instruction traceback from a ru
 tools/iris-report.py       # turns those dumps into a symbol-attributed PC histogram
 tools/mkiso-irix.sh        # any release zip -> ISO9660+Rock Ridge CD image for IRIX
                             # (standalone; not called by `make release`)
+tools/mktardist-irix.py    # any release zip -> .tardist for IRIX's inst, made on the
+                            # PC without gendist (called by `make release`)
 tools/bench/               # one measured run of the game's demo on an SGI (run.sh),
                             # the whole matrix (matrix.sh) and their two helpers;
                             # results and exact configuration in doc/BENCHMARK.md
@@ -406,14 +409,14 @@ lightweight ones work fine.
 
 ### `make release`
 
-Builds, stages via `deploy`, and packs the same tree into `release/` twice, as
-`opentyrian2000_v<ver>.zip` and `.tar.gz`: the binary, config, data, INSTALL.txt
-and COPYING. There is no archive without the data any more. The `.tar.gz` is for
+Builds, stages via `deploy`, and packs the same tree into `release/` three times,
+as `opentyrian2000_v<ver>.zip`, `.tar.gz` and `.tardist`: the binary, config, data,
+INSTALL.txt and COPYING. There is no archive without the data any more. The `.tar.gz` is for
 the SGI itself: IRIX 6.5.22 has `gzip` and `tar` in `eoe.sw.base`, but no `unzip`
 (`gzcat x.tar.gz | tar xf -`). The one attached to release 1.0 was repacked from
 the zip by hand, because the Makefile at that tag makes only the zip.
 
-Each carries a single top-level directory of the same name, so unpacking cannot
+The zip and the tar.gz carry a single top-level directory of the same name, so unpacking cannot
 scatter 80 files into someone's working directory. `INSTALL.txt` is generated
 from `release/INSTALL.txt.in` with the version substituted in.
 
@@ -439,6 +442,32 @@ That last check matters more than it looks: a binary built from an uncommitted
 submodule state cannot be rebuilt by anyone, including you next month.
 `ALLOW_DIRTY=1` skips all of them for a dry run — the version then carries git's
 own `-dirty` suffix, so a test archive can never be mistaken for a real one.
+
+### `tools/mktardist-irix.py` — a zip into a package for `inst`
+
+```sh
+tools/mktardist-irix.py release/opentyrian2000_v1.1.zip  # -> release/…v1.1.tardist
+inst -a -f opentyrian2000_v1.1.tardist                   # on the SGI, as root
+inst -a -R opentyrian2000                                # removes it again
+```
+
+`make release` calls it, and it packs older release zips as well; the 1.1 package
+was made that way, after the tag. The files are those of the zip. Added are a
+start script, `/usr/bin/opentyrian2000`, which gives every user their own settings
+in `~/.config/opentyrian2000` (the binary uses the current directory), and
+`README.txt`. inst knows two subsystems, `opentyrian2000.sw.base` and `.sw.data`,
+and an integer version: 1.1 is 10100, 1.1.2 would be 10102.
+
+- **The formats were worked out from gendist's output**, and the script's own
+  docstring says where it deviates. To check a change, run gendist (`inst_dev`) on
+  the same files, spec and `.idb` with `-nostrip` and compare.
+- **`shapes).dat` is the trap.** gendist skips it with one line of error, or, if
+  its name is quoted, writes a package at which inst stops: "Archive
+  opentyrian2000.sw is corrupt". After any change, install the package and compare
+  all files with the zip's; that the game starts proves nothing, because this file
+  is only read in some levels.
+- **The binary must not get `needrqs`**, which gendist adds by itself: `rqs` would
+  rewrite it after the installation.
 
 ### `tools/mkiso-irix.sh` — a zip into a CD the Indy will mount
 

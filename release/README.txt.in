@@ -1,0 +1,56 @@
+OpenTyrian2000 @VERSION@ for IRIX 6.5
+=================================
+
+Installed with inst from opentyrian2000_v@VERSION@.tardist.
+
+
+Playing
+-------
+
+    opentyrian2000              start the game
+    opentyrian2000 -h           list the options
+
+Settings and saved games are kept separately for every user, in
+$HOME/.config/opentyrian2000. The first start creates that directory, and the
+game writes its files there when it ends.
+
+If you give the game a directory of your own data files with --data, use its full
+path.
+
+
+What is where
+-------------
+
+    /usr/bin/opentyrian2000     the start script
+    @TYRIAN_DIR@
+        opentyrian2000.bin      the game
+        *                       the Tyrian 2000 game data
+        config/                 ready-made configurations
+        INSTALL.txt             the readme of the .zip and .tar.gz releases
+        COPYING                 GNU General Public License, version 2
+
+INSTALL.txt describes installing by hand, which is not needed here. Its sections
+"Performance" and "Troubleshooting" apply to this package as well: where they say
+./opentyrian2000.bin, use opentyrian2000, and where they say opentyrian.cfg, it
+is the one in $HOME/.config/opentyrian2000.
+
+
+If you installed the game by hand before
+----------------------------------------
+
+Its settings and saved games stay in the directory it was started from. To go on
+with them, copy opentyrian.cfg, tyrian.cfg and tyrian.sav from there to
+$HOME/.config/opentyrian2000.
+
+
+Removing
+--------
+
+As root:
+
+    inst -a -R opentyrian2000
+
+Settings and saved games stay. They are ordinary files, delete them yourself.
+
+
+Sources and newer releases: https://github.com/kulichbulich/opentyrian-sgi
