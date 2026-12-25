@@ -10,8 +10,9 @@ Tyrian 2000 -- to IRIX 6.5 on MIPS, N32 ABI, big-endian.
 What you need
 -------------
 
-  * An SGI running IRIX 6.5. Tested on an O2 and on an emulated Indy.
-  * About 15 MB of disk space with the game data, 4 MB without.
+  * An SGI running IRIX 6.5. This port is tested on a real O2 (R10000, IRIX
+    6.5.22) and on an emulated Indy (R4400, IRIX 6.5.22), not yet on a real Indy.
+  * About 20 MB of disk space with the game data, 8 MB without.
   * X11 running. The game uses SDL's software renderer; no OpenGL is required.
   * Sound is optional. Without audio hardware, for example on an O2 with no AV
     card, the game says so at startup and runs silently.

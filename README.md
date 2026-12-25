@@ -9,10 +9,22 @@ showing the 8-bit indexed display path](doc/images/emulator-screen.png)
 
 ![The game in a window on a real SGI O2](doc/images/o2-hardware.png)
 
-**Current release: [1.0](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.0)**
-(2026-12-24). Download the archive, unpack it, copy the directory to the SGI and
-follow its `INSTALL.txt`. IRIX itself comes without `unzip`, so unpack it on
-another machine or make a [CD image](#cd-images).
+**Current release: [1.1](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.1)**
+(2026-12-25). On the SGI itself, unpack the `.tar.gz` with what IRIX comes with:
+
+```sh
+gzcat opentyrian2000_v1.1.tar.gz | tar xf -
+```
+
+and follow the `INSTALL.txt` in the new directory. The `.zip` holds the same
+files, for unpacking on another machine (IRIX comes without `unzip`) or for
+making a [CD image](#cd-images).
+
+It was tested on a real SGI O2 (R10000, IRIX 6.5.22m) and, with sound, on an Indy
+emulated by [iris](https://github.com/techomancer/iris) (R4400, IRIX 6.5.22m, 24-bit
+and 8-bit desktop). It has not been run on a real Indy yet. The
+[release notes](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.1)
+list what was checked on each.
 
 The deployment target is a **real Indy**. The `iris` emulator is a test
 platform, not the goal, and its frame rates are not predictive of hardware in
@@ -25,22 +37,60 @@ sibling directory at build time except the cross toolchain itself.
 
 ## Performance
 
-Frame rates on a real SGI O2 (R10000 at 195 MHz, default 8-bit desktop), in the
-attract-mode demo at the fastest Game Speed, which caps the game at 60 fps:
+Frame rates of release 1.0 on a real SGI O2 (R10000 at 195 MHz, default 8-bit
+desktop), in the attract-mode demo at the fastest Game Speed, which caps the game
+at 60 fps:
 
-| scaler | picture | frame rate |
-| --- | --- | --- |
-| 1x | 320×200 | 56.1 fps |
-| 2x (default) | 640×400 | 56.0 fps |
-| 3x | 960×600 | 46.1 fps |
-| 4x | 1280×800 | 36.6 fps |
+| scaler | picture | hardware zoom | palette mode |
+| --- | --- | --- | --- |
+| 1x | 320×200 | 56.1 fps | 56.8 fps |
+| 2x (default) | 640×400 | 56.0 fps | 54.5 fps |
+| 3x | 960×600 | 46.1 fps | 23.3 fps |
+| 4x | 1280×800 | 36.6 fps | 17.5 fps |
+
+- **Hardware zoom** is what an O2 uses, whatever the depth of its desktop: the
+  graphics hardware enlarges the picture.
+- **Palette mode** is for other machines with an 8-bit desktop, such as a base
+  Indy: the CPU enlarges the picture and writes palette indices into the window.
+  The column shows the same O2 with the hardware zoom turned off
+  (`SGI_NO_GL_ZOOM=1`).
+
+The game picks the mode by itself when it starts; IRIX needs no setting for it.
 
 At the default Game Speed the cap is 34.8 fps, and 2x and 4x both hold more than
-33. Fullscreen is as fast as a window. The exact configuration, the method and
-more results are in [doc/BENCHMARK.md](doc/BENCHMARK.md).
+33 with the hardware zoom. Fullscreen is as fast as a window. The exact
+configuration, the method and more results are in
+[doc/BENCHMARK.md](doc/BENCHMARK.md).
 
 There are no numbers from an Indy yet. To take your own, run the game with
 `--fps`, or use the scripts in [tools/bench/](tools/bench/).
+
+### Release 1.1 against 1.0
+
+Release 1.0 was compiled with `-O2`. Release 1.1 needs 6–9 % less CPU time per
+frame on the O2: the game, SDL2 and SDL_net are built by the same compiler, GCC
+16.2.0 of [SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain), but with
+link-time optimisation and these flags:
+
+```
+-march=mips3 -mtune=r5000 -fno-schedule-insns -O3 -funroll-loops
+-mno-shared -flto -ffp-contract=off -mno-branch-likely
+```
+
+| | release 1.0 | with the flags of 1.1 |
+| --- | --- | --- |
+| 2x, CPU time per frame | 13.2 ms | 12.4 ms |
+| 2x, frame rate | 56.1 fps | 56.5 fps |
+| 3x, CPU time per frame | 13.9 ms | 12.7 ms |
+| 3x, frame rate | 47.1 fps | 50.0 fps |
+| 3x in palette mode, frame rate | 23.5 fps | 23.7 fps |
+
+At 2x the frame rate is already close to the cap, and palette mode gains nothing
+worth mentioning. A MIPS IV build was no faster, so the release stays with MIPS
+III, the instruction set of the R4400 Indy.
+
+Both columns were measured on 25 December 2026 on a 1024x768 desktop; compare
+them with each other, not with the table above, which comes from a 1280x1024 one.
 
 ---
 
@@ -48,7 +98,7 @@ There are no numbers from an Indy yet. To take your own, run the game with
 
 | what | where | notes |
 | --- | --- | --- |
-| `mips-sgi-irix6n32-*` toolchain | `$SGI_ROOT/SGI_GCC/irix-gcc/irix-gcc65n32-cross` | not in this repo; override with `TOOL=`. Release 1.0 was built with GCC 16.2 from [SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain); GCC 15.2 works too |
+| `mips-sgi-irix6n32-*` toolchain | `$SGI_ROOT/SGI_GCC/irix-gcc/irix-gcc65n32-cross` | not in this repo; override with `TOOL=`. Release 1.1 was built with GCC 16.2 from [SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain); GCC 15.2 works too, without the [faster flags](#release-11-against-10) |
 | GNU make, autotools-capable shell | host | the build runs entirely on Linux |
 | `gdb-multiarch` | host, optional | for debugging; the stock `gdb` has no MIPS target |
 
@@ -68,7 +118,7 @@ can be cloned anywhere.
 git clone --recurse-submodules https://github.com/kulichbulich/opentyrian-sgi.git
 ```
 
-Add `--branch 1.0` to get the sources of the release.
+Add `--branch 1.1` to get the sources of the release.
 
 If you already cloned without `--recurse-submodules`:
 
@@ -105,7 +155,17 @@ It uses its own object directory, so switching between debug and release costs
 no rebuild. Note that dropping `NDEBUG` also **skips the intro** — `opentyr.c`
 gates `intro_logos()` on it — which is upstream's choice and usually welcome.
 
-A clean build is expected to produce **zero warnings**. `make clean` removes
+The optimisation flags come from `opt-flags.sh`: GCC 16 with LTO gets the
+[faster set](#release-11-against-10), any other compiler `-O2`. To choose your own,
+set `OPT_FLAGS` for the two scripts and give it to `make`:
+
+```sh
+export OPT_FLAGS=-O2
+./build-sdl2.sh && ./build-sdl2_net.sh && make OPT_FLAGS="$OPT_FLAGS -g"
+```
+
+At `-O2` the game is expected to compile with **zero warnings**; SDL prints a few,
+and with LTO the final link repeats and adds to them. `make clean` removes
 Stage 2 output only; Stage 1/1b live in `build/` and `lib/` and are not touched.
 
 ## Deploying
@@ -125,17 +185,18 @@ mount — the game reads and writes config and saves in its working directory.
 ## Releases
 
 ```sh
-git tag -a 1.0 -m "release 1.0"
+git tag -a 1.1 -m "release 1.1"
 make release
 ```
 
-Produces one archive in `release/`, named after the tag:
+Produces two archives with the same files in `release/`, named after the tag:
 
 ```
-release/opentyrian2000_v1.0.zip          binary, config, data, INSTALL.txt, COPYING
+release/opentyrian2000_v1.1.zip          binary, config, data, INSTALL.txt, COPYING
+release/opentyrian2000_v1.1.tar.gz       the same, for unpacking on IRIX
 ```
 
-It unpacks into a single directory of its own name, and carries a generated
+Each unpacks into a single directory of its own name, and carries a generated
 `INSTALL.txt`. The executable inside stays `opentyrian2000.bin`, which is what
 every instruction in this project refers to.
 
@@ -143,21 +204,21 @@ The version is taken from the tag and compiled in, so a running binary says what
 it is:
 
 ```
-sgi: opentyrian-sgi 1.0 (release), commit 2026-12-24
+sgi: opentyrian-sgi 1.1 (release), commit 2026-12-25
 sgi: SDL2 2.0.14, submodule 1be5825
 ```
 
 `release` refuses to run on an untagged commit, a dirty tree, or a submodule that
 does not match the recorded pointer — a release nobody can rebuild is worse than
 no release. `ALLOW_DIRTY=1` overrides for a dry run, and the resulting version
-carries git's `-dirty` suffix so the archive cannot be mistaken for a real one.
+carries git's `-dirty` suffix so the archives cannot be mistaken for real ones.
 
 ### CD images
 
-The archive can be turned into a disc an SGI will mount:
+The zip can be turned into a disc an SGI will mount:
 
 ```sh
-tools/mkiso-irix.sh release/opentyrian2000_v1.0.zip     # -> release/…v1.0.iso
+tools/mkiso-irix.sh release/opentyrian2000_v1.1.zip     # -> release/…v1.1.iso
 ```
 
 Pure ISO9660 with Rock Ridge and nothing else — the extensions are what give
@@ -183,7 +244,7 @@ config/                   ready-made opentyrian.cfg variants for perf testing
 data/tyrian2000/          freeware Tyrian 2000 data (79 files)
 tools/                    benchmark for a real SGI, guest profiling helpers for iris,
                           and mkiso-irix.sh
-release/                  INSTALL.txt template, and where the archive lands
+release/                  INSTALL.txt template, and where the archives land
 rse/                      RPM package for SGUG-RSE: spec, launcher, scripts
 doc/                      benchmark results, research notes
 lib/, build/              generated; both gitignored
