@@ -643,9 +643,11 @@ sgi_deploy: deploy
 # the guest (or the real Indy) is currently running from, and blowing it away as
 # a side effect of rebuilding would be a nasty surprise. Remove it by hand.
 # --- Release packaging --------------------------------------------------------
-# Build a tagged release and pack it into one zip, game data included. There used
-# to be a second one without the data; its name is only still mentioned below so
-# that a leftover of the same version gets cleared away.
+# Build a tagged release and pack it twice, game data included: a .zip, and a
+# .tar.gz with the same files for unpacking on the SGI itself, because IRIX comes
+# with gzip and tar but without unzip. There used to be a zip without the data;
+# its name is only still mentioned below so that a leftover of the same version
+# gets cleared away.
 #
 # Strict on purpose. A release is a thing other people will hold on to, so it
 # must be reproducible from a name: HEAD has to sit exactly on a tag, the tree
@@ -657,10 +659,10 @@ sgi_deploy: deploy
 # ALLOW_DIRTY=1 skips the checks for dry runs. The version then carries git's own
 # "-dirty" suffix, so a test archive can never be mistaken for a real one.
 #
-# The finished archive lands in release/ while the staging tree it is built
+# The finished archives land in release/ while the staging tree they are built
 # from stays under build/. That split follows this project's own rule that
 # build/ holds disposable working state and never a final deliverable -- the
-# zip is the deliverable, so it belongs outside it.
+# archives are the deliverables, so they belong outside it.
 #
 # release/ therefore holds both a tracked source file (INSTALL.txt.in) and
 # generated archives; .gitignore covers the latter by pattern.
@@ -702,7 +704,8 @@ ifneq ($(ALLOW_DIRTY),1)
 	  echo "       Commit the submodule pointer in this repository first."; exit 1; }
 endif
 	@rm -rf "$(RELEASE_STAGE)"
-	@rm -f "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip"
+	@rm -f "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_DIR)/$(RELEASE_NAME)-nodata.zip" \
+	       "$(RELEASE_DIR)/$(RELEASE_NAME).tar" "$(RELEASE_DIR)/$(RELEASE_NAME).tar.gz"
 	@mkdir -p "$(RELEASE_DIR)"
 	@$(MAKE) --no-print-directory deploy DEPLOY_TARGET_DIR="$(RELEASE_STAGE)" RELEASE_STAGING=1
 	@sed -e 's|@VERSION@|$(RELEASE_VERSION)|g' \
@@ -711,13 +714,22 @@ endif
 	     -e 's|@TYRIAN_DIR@|$(TYRIAN_DIR)|g' \
 	     $(RELEASE_DIR)/INSTALL.txt.in > "$(RELEASE_STAGE)/INSTALL.txt"
 	@cp -f $(PROJECT_ROOT)/opentyrian2000-master/COPYING "$(RELEASE_STAGE)/COPYING"
-	@# Zipped from the staging dir's parent so the archive carries a single
+	@# Packed from the staging dir's parent so each archive carries a single
 	@# top-level directory -- unpacking must not scatter 80 files into someone's
-	@# cwd. The archive itself is written to RELEASE_DIR with an absolute path.
+	@# cwd. The archives are written to RELEASE_DIR with an absolute path.
 	@cd "$(RELEASE_STAGE_DIR)" && zip -q -r "$(RELEASE_DIR)/$(RELEASE_NAME).zip" "$(RELEASE_NAME)"
 	@echo
 	@echo "Release $(RELEASE_VERSION) ($(COMMIT_DATE), SDL $(SDL_REVISION)) in release/:"
-	@echo "  $(RELEASE_NAME).zip  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)"
+	@# Plain ustar, which IRIX tar reads. Owner 0:0 because root's tar on IRIX
+	@# restores the recorded owner, and the uid of whoever built this means nothing
+	@# there. gzip runs on its own rather than in a pipe, where make would not see
+	@# tar fail.
+	@tar --format=ustar --sort=name --owner=0 --group=0 --numeric-owner \
+	     --mode='u=rwX,go=rX' -C "$(RELEASE_STAGE_DIR)" \
+	     -cf "$(RELEASE_DIR)/$(RELEASE_NAME).tar" "$(RELEASE_NAME)"
+	@gzip -9 -n "$(RELEASE_DIR)/$(RELEASE_NAME).tar"
+	@echo "  $(RELEASE_NAME).zip     $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).zip" | cut -f1)"
+	@echo "  $(RELEASE_NAME).tar.gz  $$(du -h "$(RELEASE_DIR)/$(RELEASE_NAME).tar.gz" | cut -f1)"
 
 #
 # Removes BOTH build types, not just the one BUILD_TYPE currently names --

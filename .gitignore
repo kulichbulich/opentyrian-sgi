@@ -19,6 +19,7 @@
 # The .iso is tools/mkiso-irix.sh's default output path for an archive that
 # lives here, and is larger still.
 /release/*.zip
+/release/*.tar.gz
 /release/*.iso
 
 # The SGUG-RSE package: source archives from rse/fetch-sources.sh, and the built

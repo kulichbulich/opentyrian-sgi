@@ -60,7 +60,7 @@ make                   # Stage 2  -> opentyrian2000.bin      (the game, network 
 make debug             #          -> opentyrian2000-debug.bin (-O0 -g3, asserts on)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
 make sgi_deploy        #          -> pushes that tree to the iris NFS share (implies deploy)
-make release           #          -> a zip in release/ (needs a tag)
+make release           #          -> a .zip and a .tar.gz in release/ (needs a tag)
 ```
 
 `build-sdl2.sh` fails with the exact `git submodule` command to run if the
@@ -210,7 +210,7 @@ compat/sgi_version.c       # the startup version banner; the only TU that includ
                             # the generated build/obj/sgi_version.h
 release/                   # INSTALL.txt.in template (tracked) AND the archives
                             # `make release` writes here (gitignored by pattern).
-                            # The zips are deliverables, so they deliberately do
+                            # The archives are deliverables, so they deliberately do
                             # not live under build/; only their staging tree does.
 config/                    # ready-made opentyrian.cfg variants for video perf testing
 tools/iris-sample.sh       # samples the guest's instruction traceback from a running
@@ -398,11 +398,14 @@ lightweight ones work fine.
 
 ### `make release`
 
-Builds, stages via `deploy`, and packs one archive into `release/`:
-`opentyrian2000_v<ver>.zip` with the binary, config, data, INSTALL.txt and
-COPYING. There is no archive without the data any more.
+Builds, stages via `deploy`, and packs the same tree into `release/` twice, as
+`opentyrian2000_v<ver>.zip` and `.tar.gz`: the binary, config, data, INSTALL.txt
+and COPYING. There is no archive without the data any more. The `.tar.gz` is for
+the SGI itself: IRIX 6.5.22 has `gzip` and `tar` in `eoe.sw.base`, but no `unzip`
+(`gzcat x.tar.gz | tar xf -`). The one attached to release 1.0 was repacked from
+the zip by hand, because the Makefile at that tag makes only the zip.
 
-It carries a single top-level directory of the same name, so unpacking cannot
+Each carries a single top-level directory of the same name, so unpacking cannot
 scatter 80 files into someone's working directory. `INSTALL.txt` is generated
 from `release/INSTALL.txt.in` with the version substituted in.
 
@@ -414,8 +417,8 @@ executable itself would leave all of them wrong.
 has, so tags of either `0.2` or `v0.2` produce `opentyrian2000_v0.2.zip` and
 never `vv0.2`.
 
-Note the split of directories: the archive lands in `release/` while the tree
-it is built from stays in `build/release/`. That follows this project's own
+Note the split of directories: the archives land in `release/` while the tree
+they are built from stays in `build/release/`. That follows this project's own
 rule that `build/` holds disposable working state and never a final deliverable.
 
 It is **strict on purpose**, and refuses to run unless:
