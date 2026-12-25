@@ -258,7 +258,8 @@ intercept. Removing a menu item is the clear case — `setupMenu()`'s table is a
 `static const` local, so no macro, no symbol and no wrapper can reach it, and
 the alternative is a menu entry that is present and does nothing.
 
-Four such edits exist, all in the "this port only does Center" decision below:
+Four such edits exist, all in the "this port only does Center" decision below
+(a fifth is a bug of the game itself, see the paragraph after the table):
 
 | file | edit |
 | --- | --- |
@@ -268,6 +269,11 @@ Four such edits exist, all in the "this port only does Center" decision below:
 
 Keep it that way: a *fix* that could live in `compat/` and does not is a
 regression, and `git diff` on that directory should stay short enough to read
+The fifth is a fix with no seam either: ten loops in `mainint.c`, `menus.c`,
+`opentyr.c`, `tyrian2.c` and `xmas.c` kept the last mouse position in a `Uint16`
+local, which is wrong as soon as the pointer is left of or above the picture
+(PORTING.md, Bug #14).
+
 in one go.
 
 ## Where the SDL2 changes live

@@ -527,6 +527,21 @@ picture was right apart from its colours, and slow: 21 fps at 2x.
 zoom no longer needs a 24-bit desktop, since its graphics offer 24-bit visuals
 beside the 8-bit one. 2x runs at 55 fps.
 
+### Bug #14 (runtime): a menu never goes idle with the pointer in the border
+
+In fullscreen the title menu sometimes never started its next demo. It also redrew
+itself 33 times a second instead of not at all.
+
+The menus wait for input by comparing the pointer's position with the one before,
+which they kept in a `Uint16`. Left of or above the picture the position is
+negative, so −2 became 65534 and every comparison said the mouse had moved. A
+window has no such border, which is why it took a fullscreen test on an O2 to see it.
+The bug is the game's own, not the port's: ten loops in five files.
+
+**Fix**: keep the position in a `Sint32`, the type it has. It is an edit in the
+game's sources because the variables are local and nothing in `compat/` can reach
+them. Release 1.0 has the bug.
+
 ---
 
 ## 1. Prerequisites

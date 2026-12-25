@@ -151,8 +151,8 @@ bool xmas_prompt(void)
 
 			SDL_Delay(16);
 
-			Uint16 oldMouseX = mouse_x;
-			Uint16 oldMouseY = mouse_y;
+			Sint32 oldMouseX = mouse_x;
+			Sint32 oldMouseY = mouse_y;
 
 			push_joysticks_as_keyboard();
 			service_SDL_events(false);

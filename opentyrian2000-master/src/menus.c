@@ -113,8 +113,8 @@ bool gameplaySelect(void)
 		{
 			SDL_Delay(16);
 
-			Uint16 oldMouseX = mouse_x;
-			Uint16 oldMouseY = mouse_y;
+			Sint32 oldMouseX = mouse_x;
+			Sint32 oldMouseY = mouse_y;
 
 			push_joysticks_as_keyboard();
 			service_SDL_events(false);
@@ -309,8 +309,8 @@ bool episodeSelect(void)
 		{
 			SDL_Delay(16);
 
-			Uint16 oldMouseX = mouse_x;
-			Uint16 oldMouseY = mouse_y;
+			Sint32 oldMouseX = mouse_x;
+			Sint32 oldMouseY = mouse_y;
 
 			push_joysticks_as_keyboard();
 			service_SDL_events(false);
@@ -497,8 +497,8 @@ bool difficultySelect(void)
 		{
 			SDL_Delay(16);
 
-			Uint16 oldMouseX = mouse_x;
-			Uint16 oldMouseY = mouse_y;
+			Sint32 oldMouseX = mouse_x;
+			Sint32 oldMouseY = mouse_y;
 
 			push_joysticks_as_keyboard();
 			service_SDL_events(false);
@@ -739,8 +739,8 @@ bool timedBattleSelect(void)
 		{
 			SDL_Delay(16);
 
-			Uint16 oldMouseX = mouse_x;
-			Uint16 oldMouseY = mouse_y;
+			Sint32 oldMouseX = mouse_x;
+			Sint32 oldMouseY = mouse_y;
 
 			push_joysticks_as_keyboard();
 			service_SDL_events(false);
