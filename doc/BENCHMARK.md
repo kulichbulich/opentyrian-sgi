@@ -1,6 +1,6 @@
 # Benchmark on a real SGI O2
 
-Measured on 24 December 2026 with [tools/bench/](../tools/bench/). Release 1.0,
+Measured with [tools/bench/](../tools/bench/). Release 1.0 on 24 December 2026,
 unless a section says otherwise.
 
 ## Results
@@ -49,6 +49,42 @@ window (53.9 to 56.1) and 2x without sound (59.0 to 61.1).
 O2 even when its desktop is 8-bit. Without it the game writes palette indices
 straight into the window, one byte a pixel, which is what the "hardware zoom off"
 column measures.
+
+## Release 1.2
+
+The released binary of 1.1 against 1.2, measured on 30 December 2026 on another O2:
+200 MHz MIPS R5000 rev. 2.1, 1 MB secondary cache, 256 MB of memory, CRM graphics,
+IRIX 6.5.22m, 1280x1024, 8-bit default desktop. The figures are for comparing with
+each other and not with those of the R10000 above and below. 1.2 is built by GCC
+16.2.0 (SGI_Toolchain 16.2.0-3) with the flags of 1.1.
+
+Mean of three rounds, the two releases taking turns. CPU time is that of the game and
+the X server together:
+
+| | CPU ms per frame | | frames per second |
+| --- | --- | --- | --- |
+| 2x in a window | 19.00 → 15.81 | −17 % | 49.7 → 53.8 |
+| 3x in a window | 24.38 → 20.56 | −16 % | 39.3 → 46.5 |
+| 4x in a window | 30.66 → 26.70 | −13 % | 31.2 → 35.7 |
+| 2x, hardware zoom off | 19.59 → 15.37 | −22 % | 48.7 → 53.9 |
+| 4x, hardware zoom off (two rounds) | 43.43 → 39.34 | −9 % | 17.8 → 19.4 |
+| 2x fullscreen | 19.52 → 15.89 | −19 % | 48.8 → 53.7 |
+| 2x, sound played by the O2 | 20.43 → 16.69 | −18 % | 45.2 → 51.0 |
+| 2x, level with water | 23.34 → 17.48 | −25 % | 41.0 → 52.8 |
+| 2x, level with lava | 31.06 → 19.87 | −36 % | 30.9 → 48.1 |
+| 2x, level with lava, Game Speed Normal (cap 34.8, two rounds) | 31.41 → 21.55 | −31 % | 30.1 → 32.0 |
+
+The CPU times of a release differ by less than 5 % between the rounds, and the ranges of
+the two releases never overlap.
+
+- **Water and lava** are filters over the whole picture, on at the default Detail
+  Level, High. The demo's level has none, so these runs play a copy of `demo.1` whose
+  level byte (the twelfth) is 16 for lava and 17 for water: the same keys on another
+  level.
+- **Sound** is SDL's dummy output as in the other tables, except in the row that says
+  the O2 played it: this machine has an AV card.
+- Hardware zoom off is where SDL draws the picture into the window itself. Its 2x
+  zoom for 8-bit windows is new in 1.2 as well.
 
 ## Release 1.1
 

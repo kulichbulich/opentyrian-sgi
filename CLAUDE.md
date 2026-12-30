@@ -1820,8 +1820,8 @@ environment of the two scripts and on make's command line. What it prints depend
 on the compiler:
 
 - **GCC 16 with LTO** ([SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain)):
-  `-O3 -funroll-loops`, LTO and R5000 tuning, still MIPS III. This is what release
-  1.1 is built with.
+  `-O3 -funroll-loops`, LTO and R5000 tuning, still MIPS III. This is what releases
+  since 1.1 are built with.
 - **Anything else**: `-O2`, what release 1.0 used. The default `TOOL` is such a
   compiler: its GCC 15.2 is configured with `--disable-lto`, and its binutils
   2.20.1 has no plugin support, so LTO could not see into `libSDL3.a` anyway.

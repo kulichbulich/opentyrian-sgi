@@ -9,12 +9,12 @@ showing the 8-bit indexed display path](doc/images/emulator-screen.png)
 
 ![The game in a window on a real SGI O2](doc/images/o2-hardware.png)
 
-**Current release: [1.1](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.1)**
-(2026-12-25). Install the `.tardist` on the SGI as root, and start the game as any
+**Current release: [1.2](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.2)**
+(2026-12-30). Install the `.tardist` on the SGI as root, and start the game as any
 user:
 
 ```sh
-inst -a -f opentyrian2000_v1.1.tardist
+inst -a -f opentyrian2000_v1.2.tardist
 opentyrian2000
 ```
 
@@ -23,16 +23,16 @@ opentyrian2000
 directory:
 
 ```sh
-gzcat opentyrian2000_v1.1.tar.gz | tar xf -
+gzcat opentyrian2000_v1.2.tar.gz | tar xf -
 ```
 
 The `.zip` holds the same files, for unpacking on another machine (IRIX comes
 without `unzip`) or for making a [CD image](#cd-images).
 
-It was tested on a real SGI O2 (R10000, IRIX 6.5.22m) and, with sound, on an Indy
+It was tested, with sound, on a real SGI O2 (R5000, IRIX 6.5.22m) and on an Indy
 emulated by [iris](https://github.com/techomancer/iris) (R4400, IRIX 6.5.22m, 24-bit
 and 8-bit desktop). The
-[release notes](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.1)
+[release notes](https://github.com/kulichbulich/opentyrian-sgi/releases/tag/1.2)
 list what was checked on each.
 
 The deployment target is a **real Indy**. The `iris` emulator is a test
@@ -74,6 +74,26 @@ configuration, the method and more results are in
 There are no numbers from an Indy yet. To take your own, run the game with
 `--fps`, or use the scripts in [tools/bench/](tools/bench/).
 
+### Release 1.2 against 1.1
+
+Release 1.2 draws backgrounds and full-screen filters (water, lava, blur) eight
+pixels at a time, with
+[mips-pseudo-simd](https://github.com/kulichbulich/mips-pseudo-simd): ordinary
+64-bit MIPS III instructions, no newer processor needed. It runs on SDL3 instead of
+SDL2. Both releases on an O2 with a 200 MHz R5000 and an 8-bit desktop, at the
+fastest Game Speed:
+
+| | CPU time per frame, 1.1 → 1.2 | frame rate, 1.1 → 1.2 |
+| --- | --- | --- |
+| 2x (default) | 19.0 → 15.8 ms | 49.7 → 53.8 fps |
+| 3x | 24.4 → 20.6 ms | 39.3 → 46.5 fps |
+| 4x | 30.7 → 26.7 ms | 31.2 → 35.7 fps |
+| 2x in palette mode | 19.6 → 15.4 ms | 48.7 → 53.9 fps |
+| 2x, level with water | 23.3 → 17.5 ms | 41.0 → 52.8 fps |
+| 2x, level with lava | 31.1 → 19.9 ms | 30.9 → 48.1 fps |
+
+[doc/BENCHMARK.md](doc/BENCHMARK.md#release-12) has the details.
+
 ### Release 1.1 against 1.0
 
 Release 1.0 was compiled with `-O2`. Release 1.1 needs 6–9 % less CPU time per
@@ -107,8 +127,8 @@ them with each other, not with the table above, which comes from a 1280x1024 one
 
 | what | where | notes |
 | --- | --- | --- |
-| `mips-sgi-irix6n32-*` toolchain | `$SGI_ROOT/SGI_GCC/irix-gcc/irix-gcc65n32-cross` | not in this repo; override with `TOOL=`. Release 1.1 was built with GCC 16.2 from [SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain); GCC 15.2 works too, without the [faster flags](#release-11-against-10) |
-| GNU make, autotools-capable shell | host | the build runs entirely on Linux |
+| `mips-sgi-irix6n32-*` toolchain | `$SGI_ROOT/SGI_GCC/irix-gcc/irix-gcc65n32-cross` | not in this repo; override with `TOOL=`. Release 1.2 was built with GCC 16.2 from [SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain), with [these flags](#release-11-against-10) |
+| GNU make, CMake 3.16 or newer | host | the build runs entirely on Linux; CMake is for SDL and SDL_net |
 | `gdb-multiarch` | host, optional | for debugging; the stock `gdb` has no MIPS target |
 
 `SGI_ROOT` defaults to two directory levels above this repository and is only
@@ -127,7 +147,7 @@ can be cloned anywhere.
 git clone --recurse-submodules https://github.com/kulichbulich/opentyrian-sgi.git
 ```
 
-Add `--branch 1.1` to get the sources of the release.
+Add `--branch 1.2` to get the sources of the release.
 
 If you already cloned without `--recurse-submodules`:
 
@@ -200,16 +220,16 @@ mount — the game reads and writes config and saves in its working directory.
 ## Releases
 
 ```sh
-git tag -a 1.1 -m "release 1.1"
+git tag -a 1.2 -m "release 1.2"
 make release
 ```
 
 Produces three archives with the same files in `release/`, named after the tag:
 
 ```
-release/opentyrian2000_v1.1.zip          binary, config, data, INSTALL.txt, COPYING
-release/opentyrian2000_v1.1.tar.gz       the same, for unpacking on IRIX
-release/opentyrian2000_v1.1.tardist      a package for IRIX's own installer, inst
+release/opentyrian2000_v1.2.zip          binary, config, data, INSTALL.txt, COPYING
+release/opentyrian2000_v1.2.tar.gz       the same, for unpacking on IRIX
+release/opentyrian2000_v1.2.tardist      a package for IRIX's own installer, inst
 ```
 
 The first two unpack into a single directory of their own name, and carry a
@@ -220,8 +240,8 @@ The version is taken from the tag and compiled in, so a running binary says what
 it is:
 
 ```
-sgi: opentyrian-sgi 1.1 (release), commit 2026-12-25
-sgi: SDL2 2.0.14, submodule 1be5825
+sgi: opentyrian-sgi 1.2 (release), commit 2026-12-30
+sgi: SDL3 3.5.0, submodule dfa2e4976
 ```
 
 `release` refuses to run on an untagged commit, a dirty tree, or a submodule that
@@ -248,7 +268,7 @@ The package installs the game and its data into
 The zip can be turned into a disc an SGI will mount:
 
 ```sh
-tools/mkiso-irix.sh release/opentyrian2000_v1.1.zip     # -> release/…v1.1.iso
+tools/mkiso-irix.sh release/opentyrian2000_v1.2.zip     # -> release/…v1.2.iso
 ```
 
 Pure ISO9660 with Rock Ridge and nothing else — the extensions are what give
