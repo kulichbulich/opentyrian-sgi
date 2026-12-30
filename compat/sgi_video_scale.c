@@ -50,7 +50,12 @@
 #include "palette.h"
 #include "video.h"
 
+#include "pseudo_simd.h"
 #include "sgi_hooks.h"
+
+/* mips-pseudo-simd's masks, for the 8-bit path below. See sgi_background.c. */
+static const psimd_k lane_values = PSIMD_VALUES;
+static const psimd_k *volatile lane_constants = &lane_values;
 
 void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture);
 
@@ -99,12 +104,44 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 	   it stops holding we fall through to the stock 32-bit paths below. */
 	if (sgi_palette_direct_active())
 	{
+		const psimd_k k = *lane_constants;
+
+		/* As for the 32-bit paths: true in practice, but an unaligned `sd`
+		   traps, so check. The source is read eight pixels at a time too. */
+		const bool aligned =
+			((((uintptr_t)src | (uintptr_t)(unsigned int)src_pitch |
+			   (uintptr_t)dst | (uintptr_t)(unsigned int)dst_pitch) & 7u) == 0) &&
+			(width & 7) == 0;
+
 		for (int y = height; y > 0; y--)
 		{
 			const Uint8 *s = src;
 			Uint8 *const row = dst;
 
-			if (scale == 2)
+			if (scale == 2 && aligned)
+			{
+				/* Eight pixels in, two registers of eight out: the bytes
+				   a b c d become 0a 0b 0c 0d in four lanes, and a shifted
+				   copy fills the gaps, aa bb cc dd. That is 5 memory
+				   operations for eight pixels instead of 40. On an O2
+				   (R5000) memory is the limit: 3.6 -> 2.6 ms a picture. */
+				Uint8 *d0 = dst;
+				Uint8 *d1 = dst + dst_pitch;
+
+				for (int x = width; x > 0; x -= 8)
+				{
+					const psimd_t p = PSIMD_LOAD(s);
+					psimd_t a = psimd_bytes_to_lanes(&k, (unsigned int)(p >> 32));
+					psimd_t b = psimd_bytes_to_lanes(&k, (unsigned int)p);
+
+					a |= a << 8;
+					b |= b << 8;
+					PSIMD_STORE(d0, a);  PSIMD_STORE(d0 + 8, b);
+					PSIMD_STORE(d1, a);  PSIMD_STORE(d1 + 8, b);
+					s += 8;  d0 += 16;  d1 += 16;
+				}
+			}
+			else if (scale == 2)
 			{
 				/* Two rows at once, as in the 32-bit 2x path: avoids reading
 				   back the row that was just written. */

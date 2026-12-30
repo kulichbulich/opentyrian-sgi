@@ -120,6 +120,16 @@ submodule is missing. The toolchain is SGI_Toolchain's GCC 16.2 (`TOOL=`, see
   palette lookup out of the replication loop, pairs output pixels into 64-bit
   stores, and writes both doubled rows in one pass; see "The replaced
   nearest-neighbour scaler" below.
+- `make FAST_BACKGROUND=0` — use `backgrnd.c`'s stock `blit_background_row()` and
+  `blit_background_row_blend()` instead of the ones in `compat/sgi_background.c`.
+  Default (`=1`) draws the background tiles eight pixels at a time in 64-bit
+  registers, with the operations of mips-pseudo-simd (only the header, from
+  `external/SDL/external/mips-pseudo-simd`). The calls are in the same file as the
+  definitions, so the `-D` renaming cannot reach them: `sgi_compat.h` makes the
+  stock functions weak with `#pragma weak`, and the linker takes ours.
+- `make FAST_FILTERS=0` — the same switch for `backgrnd.c`'s filters over the whole
+  playfield (`water_filter()`, `lava_filter()`, `blur_filter()`,
+  `iced_blur_filter()`, `JE_filterScreen()`) and `compat/sgi_filters.c`.
 - **Note that `build-sdl3.sh` wipes all of `lib/`, so Stage 1b
   (`./build-sdl3_net.sh`) has to be re-run after it** or `make` fails its
   `check-sdl` test.
@@ -171,7 +181,9 @@ Everything needed lives inside this repository. Nothing outside it is read at
 build time except the cross toolchain itself:
 
 ```
-external/SDL/              # SUBMODULE -> our fork of SDL3, branch irix
+external/SDL/              # SUBMODULE -> our fork of SDL3, branch irix. It has a
+                            # submodule of its own, mips-pseudo-simd, whose header
+                            # compat/ uses as well
 external/SDL_net/          # SUBMODULE -> our fork of SDL3_net, branch irix
 cross-env.sh              # toolchain + path config, sourced by the two SDL scripts
 opt-flags.sh              # the optimisation flags for a given compiler, one place
@@ -191,6 +203,10 @@ compat/sgi_scalers.c       # the scalers[] table: 1x/2x/3x/4x instead of
                             # Installed by renaming video_scale.c's table with -D
 compat/sgi_video_scale.c   # MIPS-tuned replacement for video_scale.c's nn_32()
                             # (see FAST_NN_SCALER); another real TU, same rule
+compat/sgi_background.c    # background tiles eight pixels at a time, instead of
+                            # backgrnd.c's two functions (see FAST_BACKGROUND)
+compat/sgi_filters.c       # the same for water, lava, blur, and one hue or
+                            # brightness for the playfield (see FAST_FILTERS)
 compat/SDL_net.h, sgi_net.c # the calls of SDL_net 2 that network.c makes, on top of
                             # SDL3_net; the same packets on the wire
 compat/sgi_libc.c          # libm functions an older IRIX 6.5 does not export

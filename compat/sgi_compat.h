@@ -299,6 +299,31 @@ extern void (nn_32)(struct SDL_Surface *src_surface,
 #endif /* SGI_FAST_NN_SCALER */
 
 /*
+ * The background tiles: let compat/sgi_background.c take the place of the two
+ * functions in backgrnd.c.
+ *
+ * The -D renaming above cannot be used, because all the calls are in the same
+ * file as the definitions and look the same to the preprocessor. A weak
+ * definition does it without renaming anything: the linker takes the ordinary
+ * one of the same name instead, and GCC neither inlines a weak function nor
+ * assumes anything about its body. sgi_background.c is compiled without this
+ * header, so its definitions stay ordinary ones.
+ */
+#ifdef SGI_FAST_BACKGROUND
+#pragma weak blit_background_row
+#pragma weak blit_background_row_blend
+#endif
+
+/* The same for the filters over the whole playfield and compat/sgi_filters.c. */
+#ifdef SGI_FAST_FILTERS
+#pragma weak water_filter
+#pragma weak lava_filter
+#pragma weak blur_filter
+#pragma weak iced_blur_filter
+#pragma weak JE_filterScreen
+#endif
+
+/*
  * Frame rate ceiling: pin the fast Game Speed modes to SGI_MAX_FPS.
  *
  * Same redirect shape as nn_32 above, and for the same reason -- the function

@@ -232,6 +232,29 @@ $(OBJDIR)/video_scale.o: CPPFLAGS += -D'nn_32(a,b)=sgi_stock_nn_32(a,b)'
 $(OBJDIR)/video_scale.o: CFLAGS   += -Wno-unused-function
 endif
 
+# Replace backgrnd.c's blit_background_row() and blit_background_row_blend() with
+# the ones in compat/sgi_background.c, which draw eight pixels at a time (22-27 %
+# of the game's time on an O2 before, a third of that after). The calls are in the
+# same file as the definitions, so there is no -D renaming here:
+# compat/sgi_compat.h makes the stock functions weak, and the linker prefers ours.
+FAST_BACKGROUND ?= 1
+ifeq ($(FAST_BACKGROUND),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_background.c
+endif
+
+# The same for backgrnd.c's filters over the whole playfield (water, lava, blur,
+# iced blur, colour and brightness), with the ones in compat/sgi_filters.c.
+FAST_FILTERS ?= 1
+ifeq ($(FAST_FILTERS),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_filters.c
+endif
+
+# mips-pseudo-simd, for the three files above. Only its header is used, and it is
+# SDL's own copy, so that one program does not contain two versions of it.
+PSIMD_CFLAGS = -I$(PROJECT_ROOT)/external/SDL/external/mips-pseudo-simd/src
+$(OBJDIR)/compat_sgi_background.o $(OBJDIR)/compat_sgi_filters.o \
+$(OBJDIR)/compat_sgi_video_scale.o: CPPFLAGS += $(PSIMD_CFLAGS)
+
 # Replace video_scale.c's scalers[] table with the four integer zoom factors.
 #
 # Object-like macros this time, not function-like: `scalers` and `scalers_count`
@@ -311,6 +334,14 @@ endif
 # FAST_NN_SCALER block near COMPAT_SRCS and compat/sgi_compat.h.
 ifeq ($(FAST_NN_SCALER),1)
 CPPFLAGS  += -DSGI_FAST_NN_SCALER
+endif
+
+ifeq ($(FAST_BACKGROUND),1)
+CPPFLAGS  += -DSGI_FAST_BACKGROUND
+endif
+
+ifeq ($(FAST_FILTERS),1)
+CPPFLAGS  += -DSGI_FAST_FILTERS
 endif
 
 ifeq ($(VERSION_BANNER),1)
