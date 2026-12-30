@@ -12,7 +12,7 @@ that round trip belongs to the person with the machine. Bug #11 took three
 separate hardware runs to close, and each intermediate state built cleanly and
 looked correct.
 
-This applies to the SDL2 submodule too, where committing early is worse: the
+This applies to the SDL submodule too, where committing early is worse: the
 superproject records a pointer, so a commit there that the superproject does not
 follow is a fresh clone that silently builds without the fix.
 
@@ -34,14 +34,16 @@ its fix, runtime risks) and [SDL-CHANGES.md](SDL-CHANGES.md) explains what was
 changed in SDL2, why, and which of those fixes form one chain. This file only
 summarises what is needed to act quickly.
 
-**This project is a git repository and SDL2 is a submodule.** That is recent, and
-it changed how the SDL fixes are carried: they used to be direct edits to a
-sibling `Library/sdl2-irix` tree with no `.git` at all, plus two `sed -i` patches
-in `build-sdl2.sh`. Both mechanisms are gone. The submodule at
-`external/sdl2-irix` points at our fork and carries fifteen commits on top of
-upstream, one logical fix each (C1 is two) — so `git diff upstream/main...irix-opentyrian` is
-now the authoritative answer to "what did we change", and a rebase reports
-conflicts instead of silently dropping work.
+**The port moved from SDL2 to SDL3 on 2026-12-30.** Release 1.1 and everything
+before it used SDL 2.0.14. PORTING.md, SDL-CHANGES.md and the sections below that
+name SDL2 or its commits (A1 to A11, B, C1, C2) tell how it was then. The lessons
+still hold, the file names do not: SDL3 is a rewrite, and its IRIX support is
+described in `external/SDL/docs/README-irix.md`.
+
+**SDL3 and SDL3_net are submodules**, `external/SDL` and `external/SDL_net`, on
+branch `irix` of our forks. So `git log 8c8c0389b..irix` in the first one is the
+authoritative answer to "what did we change", and a rebase reports conflicts
+instead of silently dropping work.
 
 The build is a **three-stage cross-compilation** run entirely on the Linux host using
 the `mips-sgi-irix6n32` toolchain from `SGI_GCC/` (sibling directory in the parent
@@ -53,9 +55,9 @@ meant to run inside the emulated (or real) Indy.
 Run from this directory (`Game/opentyrian-sgi/`):
 
 ```sh
-git submodule update --init external/sdl2-irix   # once, if not cloned --recursive
-./build-sdl2.sh        # Stage 1  -> lib/lib/libSDL2.a       (cross-built IRIX SDL2)
-./build-sdl2_net.sh    # Stage 1b -> lib/lib/libSDL2_net.a   (network multiplayer)
+git submodule update --init --recursive   # once, if not cloned --recurse-submodules
+./build-sdl3.sh        # Stage 1  -> lib/lib/libSDL3.a       (cross-built IRIX SDL3)
+./build-sdl3_net.sh    # Stage 1b -> lib/lib/libSDL3_net.a   (network multiplayer)
 make                   # Stage 2  -> opentyrian2000.bin      (the game, network enabled)
 make debug             #          -> opentyrian2000-debug.bin (-O0 -g3, asserts on)
 make deploy            # Stage 3  -> stages binary + config + data into build/deploy/
@@ -63,10 +65,11 @@ make sgi_deploy        #          -> pushes that tree to the iris NFS share (imp
 make release           #          -> a .zip, .tar.gz and .tardist in release/ (needs a tag)
 ```
 
-`build-sdl2.sh` fails with the exact `git submodule` command to run if the
-submodule is missing, rather than dying somewhere inside `tar`.
+`build-sdl3.sh` fails with the exact `git submodule` command to run if the
+submodule is missing. The toolchain is SGI_Toolchain's GCC 16.2 (`TOOL=`, see
+"Optimisation flags"); SDL3 has not been tried with an older one.
 
-- `make WITH_NETWORK=0` — build single-player-only, skips the SDL2_net dependency
+- `make WITH_NETWORK=0` — build single-player-only, skips the SDL3_net dependency
   entirely (no need to run Stage 1b first).
 - `make TYRIAN_DIR=/some/irix/path` — override where the built binary looks for game
   data at runtime (default `/usr/local/share/games/opentyrian2000`).
@@ -99,7 +102,7 @@ submodule is missing, rather than dying somewhere inside `tar`.
   the draw rate; see "Measuring frame rate" below.
 - `make VERSION_BANNER=0` — drop the two `sgi:` startup lines reporting the port
   version, build type and SDL revision; see "Versioning and releases" below.
-- `make SUBMODULE_CHECK=error` — refuse to build when the SDL2 submodule is not
+- `make SUBMODULE_CHECK=error` — refuse to build when the SDL submodule is not
   at the commit this repository records, or has uncommitted changes. Default
   (`=warn`) prints it and carries on, because that state is a normal stage of the
   edit/build/test-on-hardware loop; `=off` says nothing. See stale-build trap #5.
@@ -111,16 +114,15 @@ submodule is missing, rather than dying somewhere inside `tar`.
 - **8-bit palette output has no build switch** — it turns itself on at runtime
   when the X display is indexed, which is the default on real Indy hardware, and
   stays off on a 24-bit desktop. One binary covers both; see "8-bit palette
-  output" below. It needs the A4/A5 commits in the SDL2 submodule, so rebuild
-  all three stages if coming from an older checkout.
+  output" below.
 - `make FAST_NN_SCALER=0` — use `video_scale.c`'s stock `nn_32()` instead of the
   MIPS-tuned replacement in `compat/sgi_video_scale.c`. Default (`=1`) hoists the
   palette lookup out of the replication loop, pairs output pixels into 64-bit
   stores, and writes both doubled rows in one pass; see "The replaced
   nearest-neighbour scaler" below.
-- **Note that `build-sdl2.sh` wipes all of `lib/`, so Stage 1b
-  (`./build-sdl2_net.sh`) has to be re-run after it** or `make` fails its
-  `check-sdl2` test.
+- **Note that `build-sdl3.sh` wipes all of `lib/`, so Stage 1b
+  (`./build-sdl3_net.sh`) has to be re-run after it** or `make` fails its
+  `check-sdl` test.
 - `make SKIP_REDUNDANT_CLEAR=0` — keep upstream's unconditional per-frame
   `SDL_RenderClear()`. Default (`=1`) skips it when the picture already covers the
   whole window, saving a `w*h*4` byte fill per frame.
@@ -137,11 +139,7 @@ submodule is missing, rather than dying somewhere inside `tar`.
   below for what each one costs). It refuses to deploy a Tyrian 2.1 data set or a
   non-big-endian binary.
 - `make clean` — removes `build/obj/`, `opentyrian2000.bin`, `opentyrian2000.lst`.
-  Does **not** clean Stage 1/1b (`build/sdl2/`, `build/sdl2_net/`, `lib/`).
-- `make sdl-patches` — writes `patches/sdl2-irix/` from the submodule branch with
-  `git format-patch`. The output is **gitignored and generated on demand**: nothing
-  reads or applies it, the submodule is the record. It exists for sending A2/A4/A5
-  upstream. See "Where the SDL2 changes live" below for why it is not committed.
+  Does **not** clean Stage 1/1b (`build/sdl3/`, `build/sdl3_net/`, `lib/`).
 
 **Paths are derived, not hardcoded.** `PROJECT_ROOT` comes from the location of
 `cross-env.sh` / the `Makefile`, and `SGI_ROOT` defaults to two levels above it —
@@ -150,7 +148,7 @@ and `TOOL` are overridable, so the tree can be cloned anywhere:
 
 ```sh
 make TOOL=/opt/cross/irix-gcc65n32
-SGI_ROOT=/srv/sgi ./build-sdl2.sh
+SGI_ROOT=/srv/sgi ./build-sdl3.sh
 ```
 
 `SGI_ROOT` is only ever used to reach things *outside* the repository — the cross
@@ -173,15 +171,13 @@ Everything needed lives inside this repository. Nothing outside it is read at
 build time except the cross toolchain itself:
 
 ```
-external/sdl2-irix/        # SUBMODULE -> our fork of the IRIX SDL2 port,
-                            # branch irix-opentyrian, 15 commits over upstream
-external/sdl2_net/         # vendored + frozen SDL_net sources (see its
-                            # PROVENANCE.md); Stage 1b copies these
+external/SDL/              # SUBMODULE -> our fork of SDL3, branch irix
+external/SDL_net/          # SUBMODULE -> our fork of SDL3_net, branch irix
 cross-env.sh              # toolchain + path config, sourced by the two SDL scripts
 opt-flags.sh              # the optimisation flags for a given compiler, one place
                             # for all three stages -- see "Optimisation flags"
-build-sdl2.sh              # Stage 1  -> cross-builds static libSDL2.a into lib/
-build-sdl2_net.sh          # Stage 1b -> vendors + cross-builds static libSDL2_net.a into lib/
+build-sdl3.sh              # Stage 1  -> cross-builds static libSDL3.a into lib/
+build-sdl3_net.sh          # Stage 1b -> cross-builds static libSDL3_net.a into lib/
 Makefile                   # Stage 2  -> compiles opentyrian2000-master/src against lib/
 compat/sgi_compat.h        # missing libc/libm prototypes (snprintf/vsnprintf/round/roundf)
                             # + macros redirecting a handful of libc/SDL calls;
@@ -195,6 +191,8 @@ compat/sgi_scalers.c       # the scalers[] table: 1x/2x/3x/4x instead of
                             # Installed by renaming video_scale.c's table with -D
 compat/sgi_video_scale.c   # MIPS-tuned replacement for video_scale.c's nn_32()
                             # (see FAST_NN_SCALER); another real TU, same rule
+compat/SDL_net.h, sgi_net.c # the calls of SDL_net 2 that network.c makes, on top of
+                            # SDL3_net; the same packets on the wire
 compat/sgi_libc.c          # libm functions an older IRIX 6.5 does not export
                             # (round/roundf) -- see "Symbols the target does not have"
 compat/sgi_timing.c        # frame rate ceiling: wraps the game's setDelaySpeed()
@@ -204,8 +202,8 @@ compat/sgi_glzoom.c        # IRIS GL rectzoom: hardware does the 2x/4x pixel
 compat/sgi_hooks.h         # shared between the two compat TUs only (not the game):
                             # sgi_palette_direct_active(), which the scaler and the
                             # SDL hooks must agree on -- the 8/32-bit decision.
-SDL-CHANGES.md             # what each SDL2 commit changes and why; which of them
-                            # form one chain that must not be split up
+SDL-CHANGES.md             # up to release 1.1: what each SDL2 commit changed; which
+                            # of them formed one chain
 compat/sgi_modeswitch.c    # --modeswitch: fullscreen in a lower video mode, and the
                             # child process that gives the desktop its own back
 compat/sgi_version.c       # the startup version banner; the only TU that includes
@@ -233,14 +231,14 @@ rse/                       # RPM package for SGUG-RSE: spec, launcher and the sc
 tools/check-target-symbols.sh # binary's undefined symbols vs. the REAL machine's
                             # libraries -- the only way to catch `rld:
                             # unresolvable symbol` before it happens
-opentyrian2000-master/src/ # game source (self-contained copy; standard SDL2 code path)
+opentyrian2000-master/src/ # game source (self-contained copy, ported to SDL3)
 data/tyrian2000/           # host-side copy of the freeware Tyrian 2000 data files
                             # (79 files; NOT the Tyrian 2.1 set -- see below)
-lib/                       # (generated) Stage 1/1b install prefix: staged SDL2/SDL2_net
+lib/                       # (generated) Stage 1/1b install prefix: staged SDL3/SDL3_net
                             # headers + static libs — what Stage 2 links against
 build/                     # (generated) all disposable intermediate trees:
-                            #   build/sdl2/src/   - in-tree SDL2 working copy (Stage 1)
-                            #   build/sdl2_net/   - vendored SDL2_net sources (Stage 1b)
+                            #   build/sdl3/       - CMake build tree of SDL3 (Stage 1)
+                            #   build/sdl3_net/   - the same for SDL3_net (Stage 1b)
                             #   build/obj/        - game .o files (Stage 2)
                             #   build/deploy/     - staged tree for the target
                             #                       (Stage 3; survives `make clean`)
@@ -250,7 +248,8 @@ opentyrian2000.lst          # its objdump disassembly (for debugging)
 
 **Rule of thumb:** `lib/` is what Stage 2 links against; `build/` is disposable
 working state for all three stages; **every IRIX-specific fix for the game is
-isolated into `compat/`**, never patched into `opentyrian2000-master/src`. SDL2
+isolated into `compat/`**, never patched into `opentyrian2000-master/src`, which
+differs from upstream only by the port to SDL3 and the few edits README.md names. SDL
 is the one thing that could not be handled that way, so it is a submodule you
 edit and commit to normally.
 
@@ -281,74 +280,41 @@ Keep it that way: a *fix* that could live in `compat/` and does not is a
 regression, and `git diff` on that directory should stay short enough to read
 in one go.
 
-## Where the SDL2 changes live
+## Where the SDL changes live
 
-`external/sdl2-irix` is a submodule on branch `irix-opentyrian`, fifteen commits
-over upstream `a6deda6`, one logical fix each (C1 is two, see SDL-CHANGES.md §C1):
+`external/SDL` is a submodule on branch `irix` of our fork, over upstream
+`8c8c0389b` (SDL 3.5.0 in development):
 
 | commit | what |
 | --- | --- |
-| A1 | recreate the missing `build-scripts/mkinstalldirs`, `updaterev.sh` |
-| A3 | stop `SDL_GetTicks()` reading IRIX's wrapping cycle counter |
-| A2 | return a pixel *format*, not a pixel *type*, for depth-8 indexed visuals |
-| A5 | do not select a visual whose pixel format SDL cannot name |
-| A6 | stop discarding screens whose display mode is indexed |
-| A7 | legacy (non-EWMH) fullscreen: undecorate and move/resize, instead of a reparent the WM answers by unmapping the window |
-| A4 | writable colormap for PseudoColor + push the surface palette |
-| B | startup diagnostics for the visual/pixel-format path |
-| C1 | cast signal handlers to `__typeof__(SIG_DFL)`, the handler type of whichever IRIX headers are in use (stock or C23-fixed) |
-| C2 | guard the `unsetenv()` call in `SDL_setenv`'s putenv fallback |
-| A8 | `dlopen` `libX11.so.1`, the name the game links |
-| A9 | display modes through the X server's SGI-VIDEO-CONTROL, for `--modeswitch` |
-| A10 | a sound device that cannot be opened is an error, not a crash |
-| A11 | at 8 bpp prefer PseudoColor to RGB332 |
+| `2e6e03a88` | the port: X11, IRIX Audio Library, display modes through SGI-VIDEO-CONTROL, 8-bit windows with the surface's palette, pseudo-SIMD pixel loops |
+| `98d083093` | testautomation runs on IRIX |
+| `be97c60f1`, `899f4bd22` | `docs/README-irix.md`: speeds measured on both O2s |
+| `fca983e5d` | relative mouse mode without XInput2; the game steers with it |
+| `4f609323a` | 4Dwm made the first window as large as the desktop |
+| `dfa2e4976` | the program's name from `/proc` |
 
-**To change SDL2: edit in the submodule, commit there, then commit the new
+`external/SDL_net` has one commit, `0616014`.
+
+**To change SDL: edit in the submodule, commit there, then commit the new
 pointer in the superproject.** Both commits, or a fresh clone gets a dangling
-reference.
+reference. Nothing goes upstream: SDL does not accept contributions made with AI.
 
-Three things about this arrangement are worth internalising:
-
-- **C1 and C2 used to be `sed -i` in `build-sdl2.sh`**, applied to the working
-  copy. They moved because **sed exits 0 when its pattern matches nothing**, so
-  `set -e` never noticed a failed patch — and C2's pattern was anchored `^`/`$`
-  and depended on exactly twelve spaces of indentation. Upstream reformatting
-  would have dropped the fix in silence. As a commit, the same drift is a rebase
-  conflict. Do not reintroduce build-time `sed` patching of SDL.
-- **A2/A5/A6/A4 are one chain**, not four independent fixes; each was hidden
-  behind the one before it and every intermediate state fails by naming the wrong
-  layer. SDL-CHANGES.md has the table. If 8-bit output breaks, check all four
-  before believing any single error message.
-- **B sits deliberately at the tip** so the diagnostics can be dropped or gated
-  in one step before submitting A2/A4/A5 upstream — those three are generic X11
-  backend bugs, not IRIX-specific.
-
-`make sdl-patches` regenerates a `format-patch` series into `patches/`, which is
-gitignored on purpose. A generated artefact committed to a repo goes stale the
-first time someone commits to the submodule and forgets to regenerate, and then
-it lies — the same flaw that made this file's older grep-based checklists
-untrustworthy. The submodule is the record; generate the patches when you
-actually need to send them somewhere.
+**Do not reintroduce build-time `sed` patching of SDL.** Two fixes were `sed -i`
+lines in `build-sdl2.sh` once. sed exits 0 when its pattern matches nothing, so
+nobody would have noticed when upstream reformatted those lines. As a commit, the
+same drift is a rebase conflict.
 
 ### Why things are shaped this way (condensed from PORTING.md §0)
 
-- **SDL2 provider**: the IRIX port of SDL 2.0.14 by IRIXNet-Development
-  (upstream on Codeberg), carried as the `external/sdl2-irix` submodule — it
-  already has X11 video + dmedia audio backends for IRIX, no hand-written shim
-  needed. Submoduled rather than vendored because upstream is actively tracked
-  and a rebase to 2.0.24 is the declared goal; `git rebase` is the right tool for
-  that, patch files are not.
+- **SDL provider**: our fork of SDL3. Its dmedia sound comes from the IRIX port of
+  SDL 2.0.14 by IRIXNet-Development, which this project used up to release 1.1.
 - **OpenGL disabled**: GLEW isn't in the sysroot; the game renders via SDL's software
   renderer instead. This is about *upstream's* GL renderer only — the sysroot does
   ship `libGL.so`/`libGLcore.so` and IRIS GL (`libgl.so`).
-- **Network**: `SDL2_net` is vendored in `external/sdl2_net/` — sources that
-  implement the classic SDL_net 2.x API `network.c` actually calls; only the
-  `#include <SDL3/SDL.h>` line needed rewriting, and that is already applied to
-  the vendored copy. Vendored rather than submoduled because it is frozen: one
-  line was ever changed and no upstream is tracked. It also had to come in-repo
-  because the sibling tree Stage 1b used to copy from **was deleted**, which broke
-  network builds silently — a build step reaching outside the repository is a
-  dependency nobody versions. See `external/sdl2_net/PROVENANCE.md`.
+- **Network**: `network.c` is written for SDL_net 2, whose calls SDL3_net does not
+  have. `compat/SDL_net.h` and `compat/sgi_net.c` translate them, so the game
+  sources and the packets stay as they are.
 - **ABI**: `-mabi=n32`, big-endian MIPS. IRIX N32 libs live in `lib32`. Tyrian's data
   files are little-endian — anything bypassing SDL's `SDL_SwapLE*` helpers when
   reading raw game data would misbehave on this target (see "Known risks" below).
@@ -362,7 +328,7 @@ Six real build bugs (autotools infra, header include-order shadowing a stale
 `AC_CHECK_FUNCS` false positives, and the missing libc prototypes above) were found
 and fixed while getting this to build; PORTING.md §0b has the full table with root
 causes and exact fixes — consult it before re-debugging any of these from scratch,
-especially if bumping the vendored SDL2 version.
+especially if bumping SDL.
 
 A seventh, **runtime** bug was found on first actual launch inside `iris`: IRIX's
 default X11 visual is 8-bit PseudoColor (confirmed via `xdpyinfo`), and
@@ -379,7 +345,7 @@ The build reports itself at startup, right after the game's own welcome banner:
 
 ```
 sgi: opentyrian-sgi 0.1 (release), commit 2026-08-25
-sgi: SDL2 2.0.14, submodule 1f1ae65
+sgi: SDL3 3.5.0, submodule dfa2e4976c
 ```
 
 The game's own `v2.1.???` on the line above is upstream's placeholder and is
@@ -436,7 +402,7 @@ It is **strict on purpose**, and refuses to run unless:
 
 - HEAD sits exactly on a tag — a release must be reproducible from a name;
 - the working tree is clean;
-- the SDL2 submodule is clean **and** at the commit this repository records.
+- the SDL submodule is clean **and** at the commit this repository records.
 
 That last check matters more than it looks: a binary built from an uncommitted
 submodule state cannot be rebuilt by anyone, including you next month.
@@ -1541,31 +1507,28 @@ and the change simply is not in it. All five have actually happened here.
    prerequisite of every object. A change prints
    `build flags changed -- rebuilding all objects`.
 2. **Editing the Makefile.** Same class; objects also depend on the `Makefile`.
-3. **Rebuilding SDL.** `libSDL2.a` is linked statically, so a rebuilt Stage 1
-   changes the binary — but make cannot infer that from `-lSDL2`. Running
-   `./build-sdl2.sh` and then `make` used to leave the old binary untouched,
+3. **Rebuilding SDL.** `libSDL3.a` is linked statically, so a rebuilt Stage 1
+   changes the binary — but make cannot infer that from `-lSDL3`. Running
+   `./build-sdl3.sh` and then `make` used to leave the old binary untouched,
    because no `.o` got newer. The most misleading of the three, since Stage 1
    takes minutes and clearly *did* do something. Fixed by making `$(TARGET)`
-   depend on `$(SDL2_LINK_LIBS)`.
+   depend on `$(SDL_LINK_LIBS)`.
 4. **Moving the tree leaves absolute paths behind.** `build/` and `lib/` are full
-   of them: `lib/lib/*.la`, `lib/bin/sdl2-config`, pkgconfig and cmake files, and
+   of them: pkgconfig and cmake files in `lib/lib/`, and
    every `build/obj/*.d`. After relocating the checkout, 184 files still named the
    old location. **`rm -rf build lib` and rebuild all three stages** after any
    move — not `make clean`, which deliberately spares Stage 1/1b.
 5. **The submodule's working tree is not the recorded pointer.** The build uses
-   whatever is checked out in `external/sdl2-irix`, not the commit this
+   whatever is checked out in `external/SDL`, not the commit this
    repository records, so both of these silently change what you are building:
    committing in the submodule without committing the pointer here, and simply
-   **leaving the submodule on another branch**. The second one bit after
-   preparing the upstream PR — the tree was left on `upstream-pr`, which is
-   `irix-opentyrian` minus the diagnostics commit, and the game then built
-   without them.
+   **leaving the submodule on another branch**, which has happened.
 
    **`make` now says so**, which is the one trap in this list the build catches
    by itself:
 
    ```
-   warn: the SDL2 submodule is not at the commit this repository records.
+   warn: the SDL3 submodule is not at the commit this repository records.
             recorded 1c0a60a  <- what a fresh clone would build
             checked out 6307dc8 on branch 'upstream-pr'  <- what THIS build uses
    ```
@@ -1591,13 +1554,13 @@ and the change simply is not in it. All five have actually happened here.
    build now handles by itself. Verify it still works: `touch
    compat/sgi_compat.h && make` must recompile ~49 objects, not zero.
 
-When in doubt, compare timestamps (`ls -la lib/lib/libSDL2.a opentyrian2000.bin`
+When in doubt, compare timestamps (`ls -la lib/lib/libSDL3.a opentyrian2000.bin`
 — the binary must be newer) and verify the symbols with `nm` as described below.
 For the submodule, check that the recorded pointer and the actual HEAD agree:
 
 ```sh
-git ls-tree HEAD external/sdl2-irix          # what the superproject records
-git -C external/sdl2-irix rev-parse HEAD     # where it actually stands
+git ls-tree HEAD external/SDL          # what the superproject records
+git -C external/SDL rev-parse HEAD     # where it actually stands
 ```
 Deployment has no such trap: `make deploy` and `make sgi_deploy` copy
 unconditionally, and the `md5sum` of the built, staged and shared copies should
@@ -1816,8 +1779,8 @@ library. Eight samples were enough here: seven landed in `opl.c`.
 
 ## Static linking status
 
-`libSDL2.a` and `libSDL2_net.a` are already fully static (Stage 1/1b install only
-`.a` files into `lib/lib/`, so `-lSDL2 -lSDL2_net` always pick them). Nothing more
+`libSDL3.a` and `libSDL3_net.a` are already fully static (Stage 1/1b install only
+`.a` files into `lib/lib/`, so `-lSDL3 -lSDL3_net` always pick them). Nothing more
 can be done: the cross toolchain's sysroot (`SGI_GCC/.../sysroot/usr/lib32`) ships
 static `.a` archives for almost none of the remaining system libraries the game
 links against (`-lX11 -lXext -laudio -ldmedia -lpthread -lm -lsocket -lnsl`) — only
@@ -1829,7 +1792,7 @@ Makefile flags. See PORTING.md §0 for the verified `ls`/`nm` evidence.
 ## Optimisation flags
 
 `opt-flags.sh <compiler>` prints them, for all three stages: `cross-env.sh` asks it
-for SDL2 and SDL_net, the Makefile for the game. `OPT_FLAGS` overrides it, in the
+for SDL and SDL_net, the Makefile for the game. `OPT_FLAGS` overrides it, in the
 environment of the two scripts and on make's command line. What it prints depends
 on the compiler:
 
@@ -1838,7 +1801,7 @@ on the compiler:
   1.1 is built with.
 - **Anything else**: `-O2`, what release 1.0 used. The default `TOOL` is such a
   compiler: its GCC 15.2 is configured with `--disable-lto`, and its binutils
-  2.20.1 has no plugin support, so LTO could not see into `libSDL2.a` anyway.
+  2.20.1 has no plugin support, so LTO could not see into `libSDL3.a` anyway.
 
 **So a release needs `TOOL=` set for all three stages**, or it is quietly an `-O2`
 build. `cross-env.sh` prints the flags it uses.
@@ -2010,7 +1973,7 @@ Fixing that one moved the crash to `roundf`. All of them are now handled:
 
 | symbol | source | fix |
 | --- | --- | --- |
-| `strlcpy`, `strlcat` | `SDL_string.o` | `ac_cv_func_…=no` in `build-sdl2.sh` |
+| `strlcpy`, `strlcat` | `SDL_string.o` | `-DLIBC_HAS_…=0` in `build-sdl3.sh` (up to 1.1 `ac_cv_func_…=no`) |
 | `vsscanf` | `SDL_string.o` | `ac_cv_func_vsscanf=no` — not hit yet, nothing had called it |
 | `round`, `roundf` | game code, 58 call sites | `compat/sgi_libc.c` + macro in `compat/sgi_compat.h` |
 

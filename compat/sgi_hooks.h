@@ -7,15 +7,15 @@
 #ifndef SGI_HOOKS_H
 #define SGI_HOOKS_H
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 /*
  * True when the scaler may write straight into the window surface, so that the
- * render texture is never touched and SDL_RenderCopy becomes a no-op.
+ * render texture is never touched and SDL_RenderTexture becomes a no-op.
  *
  * This removes an entire copy of the picture per frame. The stock path writes
  * every pixel to memory twice before the X server sees it: scaler -> texture,
- * then SDL_RenderCopy texture -> window surface, then XShmPutImage -> VRAM.
+ * then SDL_RenderTexture texture -> window surface, then XShmPutImage -> VRAM.
  * Writing the surface directly drops the middle step -- at 2x, ~6.1 MB of byte
  * traffic per frame becomes ~3.1 MB.
  *
@@ -27,11 +27,11 @@
  *    indexed display -- a stock Indy is depth-8 PseudoColor -- where the scaler
  *    writes palette indices), or a 32-bit format equal to the texture format,
  *    which native_texture_format() already made the window's own. On an O2's
- *    24-bit desktop that is the RGB888 case; there is no conversion left to do,
+ *    24-bit desktop that is the XRGB8888 case; there is no conversion left to do,
  *    only a copy to avoid.
  *  - The picture lands at the surface origin and covers it exactly
  *    (SCALE_CENTER, window sized to the scaler). Writing the surface ignores
- *    the dst_rect SDL_RenderCopy would honour, so anything letterboxed or
+ *    the dst_rect SDL_RenderTexture would honour, so anything letterboxed or
  *    scaled must fall back. The player can change both from the menu mid-run,
  *    hence a live check rather than something cached at startup.
  *  - SGI_SKIP_REDUNDANT_CLEAR is compiled in. This one is not a property of the
@@ -42,7 +42,7 @@
  *    but a `make SKIP_REDUNDANT_CLEAR=0` build must not silently produce a
  *    black window.
  */
-SDL_bool sgi_direct_surface_active(void);
+bool sgi_direct_surface_active(void);
 
 /*
  * The indexed sub-case of the above: the surface is INDEX8, so the scaler must
@@ -51,10 +51,10 @@ SDL_bool sgi_direct_surface_active(void);
  *
  * Kept separate from sgi_direct_surface_active() because only two callers care
  * about the depth -- nn_32(), which picks between byte and 64-bit stores, and
- * the SDL_RenderCopy hook, which syncs the palette. Everything else (lock,
+ * the SDL_RenderTexture hook, which syncs the palette. Everything else (lock,
  * unlock, skipping the copy) is identical at both depths.
  */
-SDL_bool sgi_palette_direct_active(void);
+bool sgi_palette_direct_active(void);
 
 /*
  * Texture lock/unlock, routed through the palette-aware wrappers.
@@ -65,10 +65,10 @@ SDL_bool sgi_palette_direct_active(void);
  * SDL_LockTexture() call in this directory reaches SDL, not the wrapper -- which
  * on an indexed display would hand the scaler the texture's pixels instead of
  * the window surface's, leaving everything it draws to be discarded by the
- * no-op SDL_RenderCopy. Compat code must therefore name the wrapper explicitly.
+ * no-op SDL_RenderTexture. Compat code must therefore name the wrapper explicitly.
  */
-int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
-                     void **pixels, int *pitch);
+bool sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
+                      void **pixels, int *pitch);
 void sgi_unlock_texture(SDL_Texture *texture);
 
 /*
@@ -80,12 +80,20 @@ void sgi_unlock_texture(SDL_Texture *texture);
  * compat/sgi_args.c, which strips the option before the game's own parser sees
  * it; read by the SDL_RenderPresent wrapper.
  */
-SDL_bool sgi_fps_enabled(void);
+bool sgi_fps_enabled(void);
+
+/*
+ * The X display and window behind an SDL window; false on any other driver.
+ * Only for files that include <X11/Xlib.h>.
+ */
+#ifdef XlibSpecificationRelease
+bool sgi_x11_window(SDL_Window *window, Display **display, Window *xwindow);
+#endif
 
 /*
  * Fullscreen in a lower video mode; off unless --modeswitch was given.
  * compat/sgi_modeswitch.c. The scaler hook is called from init_texture()'s
- * SDL_AllocFormat, before anything asks for the new window surface; a
+ * SDL_GetPixelFormatDetails, before anything asks for the new window surface; a
  * NATIVE_TEX_FORMAT=0 build has no such hook and keeps the mode it started in.
  */
 void sgi_modeswitch_enable(const char *program);   /* program: argv[0] */
@@ -121,8 +129,8 @@ void sgi_modeswitch_scaler_changed(SDL_Window *window);
 #ifdef SGI_GL_ZOOM
 
 void sgi_glzoom_probe(void);
-SDL_bool sgi_glzoom_bind(SDL_Window *window);
-SDL_bool sgi_glzoom_active(void);
+bool sgi_glzoom_bind(SDL_Window *window);
+bool sgi_glzoom_active(void);
 void sgi_glzoom_convert(SDL_Surface *src_surface);
 void sgi_glzoom_present(void);
 void sgi_glzoom_release(void);
@@ -130,8 +138,8 @@ void sgi_glzoom_release(void);
 #else
 
 #define sgi_glzoom_probe()        ((void)0)
-#define sgi_glzoom_bind(w)        (SDL_FALSE)
-#define sgi_glzoom_active()       (SDL_FALSE)
+#define sgi_glzoom_bind(w)        (false)
+#define sgi_glzoom_active()       (false)
 #define sgi_glzoom_convert(s)     ((void)0)
 #define sgi_glzoom_present()      ((void)0)
 #define sgi_glzoom_release()      ((void)0)

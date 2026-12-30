@@ -39,14 +39,13 @@
  *
  * Same depth, same class, still refused. So the window has to be created with
  * the visual GLXgetconfig names, and SDL only offers that choice through
- * SDL_VIDEO_X11_VISUALID, which it reads inside SDL_CreateWindow. Hence a probe
+ * SDL_VIDEO_X11_VISUALID, which it reads when it initialises video. Hence a probe
  * on a private X connection before that call, and a bind after it.
  *
  * This translation unit is compiled WITHOUT the -include of sgi_compat.h, so
  * the SDL functions called here are the real ones and not the macros.
  */
-#include "SDL.h"
-#include "SDL_syswm.h"
+#include <SDL3/SDL.h>
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -132,7 +131,7 @@ static void (*p_scrmask)(Screencoord, Screencoord, Screencoord, Screencoord);
 static void (*p_cpack)(unsigned long);
 static void (*p_clear)(void);
 
-static SDL_bool load_gl_library(void)
+static bool load_gl_library(void)
 {
 	static const struct { const char *name; void **slot; } required[] = {
 		{ "GLXgetconfig", (void **)&p_GLXgetconfig },
@@ -153,7 +152,7 @@ static SDL_bool load_gl_library(void)
 	};
 
 	if (gl_lib != NULL)
-		return SDL_TRUE;
+		return true;
 
 	gl_lib = dlopen("libgl.so", RTLD_LAZY);
 	if (gl_lib == NULL)
@@ -162,7 +161,7 @@ static SDL_bool load_gl_library(void)
 		   but completely silent, and "why is it not using the fast path" is
 		   then unanswerable from a log. */
 		glz_log("no libgl.so (%s); software path", dlerror());
-		return SDL_FALSE;
+		return false;
 	}
 
 	for (unsigned i = 0; i < sizeof required / sizeof *required; ++i)
@@ -172,7 +171,7 @@ static SDL_bool load_gl_library(void)
 		{
 			glz_log("libgl.so has no '%s'; not using hardware zoom", required[i].name);
 			gl_lib = NULL;
-			return SDL_FALSE;
+			return false;
 		}
 	}
 
@@ -184,7 +183,7 @@ static SDL_bool load_gl_library(void)
 			        " repainted", optional[i].name);
 	}
 
-	return SDL_TRUE;
+	return true;
 }
 
 /* Ask for a single-buffered RGB config and report the visual and colormap it
@@ -228,7 +227,7 @@ static Window bound_win;
 static Uint32 *staging;              /* 320x200 in cpack order             */
 static Uint32 cpack_palette[256];
 static Uint32 cached_rgb[256];
-static SDL_bool palette_valid;
+static bool palette_valid;
 
 /* What the framebuffer is currently set up for. Any disagreement with the live
    window size or scaler means the drawing area and the zoom factor have to be
@@ -279,7 +278,7 @@ static Window window_parent(void)
 
 /* The graphics IRIS GL is running on, by the name its gversion() gives:
    "GL4DCRM-6.5" on an O2, "GL4DNP-6.5" on an Indy. */
-static SDL_bool graphics_is_o2(void)
+static bool graphics_is_o2(void)
 {
 	char name[32] = "";
 	long (*p_gversion)(char *) = (long (*)(char *))dlsym(gl_lib, "gversion");
@@ -287,7 +286,7 @@ static SDL_bool graphics_is_o2(void)
 	if (p_gversion != NULL)
 		p_gversion(name);
 
-	return SDL_strncmp(name, "GL4DCRM", 7) == 0 ? SDL_TRUE : SDL_FALSE;
+	return SDL_strncmp(name, "GL4DCRM", 7) == 0;
 }
 
 /* --------------------------------------------------------------- the probe */
@@ -327,7 +326,7 @@ void sgi_glzoom_probe(void)
 		return;
 
 	/* A private connection: SDL has not opened one yet, and this must finish
-	   before SDL_CreateWindow reads the environment variable set below. */
+	   before SDL reads the hint set below. */
 	glz_log("probe: opening a private X connection");
 	dpy = XOpenDisplay(NULL);
 	if (dpy == NULL)
@@ -389,8 +388,11 @@ void sgi_glzoom_probe(void)
 	XFree(vinfo);
 
 	SDL_snprintf(buf, sizeof buf, "0x%x", (unsigned)visid);
-	if (SDL_setenv("SDL_VIDEO_X11_VISUALID", buf, 1) != 0)
+	if (!SDL_SetHint(SDL_HINT_VIDEO_X11_VISUALID, buf))
+	{
+		glz_log("probe: SDL_VIDEO_X11_VISUALID is set to something else; software path");
 		return;
+	}
 
 	glz_log("probe: forcing SDL_VIDEO_X11_VISUALID=%s", buf);
 	probed_visid = visid;
@@ -406,7 +408,7 @@ void sgi_glzoom_probe(void)
  * decides which of the two copies libgl.so will bind to. See the long comment
  * on the macro for the measurement behind that.
  */
-int sgi_init_subsystem_probed(Uint32 flags)
+bool sgi_init_subsystem_probed(SDL_InitFlags flags)
 {
 	if (flags & SDL_INIT_VIDEO)
 		sgi_glzoom_probe();
@@ -416,26 +418,21 @@ int sgi_init_subsystem_probed(Uint32 flags)
 
 /* --------------------------------------------------------------- the bind */
 
-SDL_bool sgi_glzoom_bind(SDL_Window *window)
+bool sgi_glzoom_bind(SDL_Window *window)
 {
-	SDL_SysWMinfo wm;
 	GLXconfig *cfg, *p;
 	int visid = 0, cmapid = 0;
 	XWindowAttributes attr;
 
 	if (state != GLZ_UNTRIED || probed_visid == 0 || window == NULL)
-		return SDL_FALSE;
+		return false;
 	state = GLZ_OFF;
 
-	SDL_VERSION(&wm.version);
-	if (!SDL_GetWindowWMInfo(window, &wm) || wm.subsystem != SDL_SYSWM_X11)
+	if (!sgi_x11_window(window, &bound_dpy, &bound_win))
 	{
 		glz_log("bind: not an X11 window; software path");
-		return SDL_FALSE;
+		return false;
 	}
-
-	bound_dpy = wm.info.x11.display;
-	bound_win = wm.info.x11.window;
 
 	/* Did SDL honour the probe? If it picked something else, GLXlink would
 	   fail anyway -- measured: same depth and class is not enough. */
@@ -446,7 +443,7 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
 		        " software path",
 		        (unsigned)(attr.visual ? XVisualIDFromVisual(attr.visual) : 0),
 		        (unsigned)probed_visid);
-		return SDL_FALSE;
+		return false;
 	}
 
 	/* The config has to belong to the connection the window lives on, so this
@@ -457,7 +454,7 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
 	{
 		glz_log("bind: GLXgetconfig now says %#x, not %#x; software path",
 		        (unsigned)visid, (unsigned)probed_visid);
-		return SDL_FALSE;
+		return false;
 	}
 
 	for (p = cfg; p->buffer != 0; ++p)
@@ -468,14 +465,14 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
 	if (p_GLXlink(bound_dpy, cfg) < 0)
 	{
 		glz_log("bind: GLXlink failed; software path");
-		return SDL_FALSE;
+		return false;
 	}
 
 	glz_log("bind: calling GLXwinset");
 	if (p_GLXwinset(bound_dpy, bound_win) < 0)
 	{
 		glz_log("bind: GLXwinset failed; software path");
-		return SDL_FALSE;
+		return false;
 	}
 
 	/* Zeroed, not merely allocated: init_video() presents once immediately
@@ -485,13 +482,13 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
 	   is written for the game's fixed 320x200. Guard rather than assume: if that
 	   ever changes, falling back is right and drawing past the buffer is not. */
 	if (vga_width != SRC_W || vga_height != SRC_H)
-		return SDL_FALSE;
+		return false;
 
 	staging = (Uint32 *)SDL_calloc((size_t)SRC_W * SRC_H, sizeof(Uint32));
 	if (staging == NULL)
 	{
 		p_GLXunlink(bound_dpy, bound_win);
-		return SDL_FALSE;
+		return false;
 	}
 
 	gl_setup_state();
@@ -500,31 +497,31 @@ SDL_bool sgi_glzoom_bind(SDL_Window *window)
 	   window turns out to be. */
 	cfg_win_w = cfg_win_h = cfg_zoom = 0;
 	cfg_parent = window_parent();
-	palette_valid = SDL_FALSE;
+	palette_valid = false;
 	state = GLZ_READY;
 	glz_log("bind: ready -- hardware replication is live");
-	return SDL_TRUE;
+	return true;
 }
 
 /* --------------------------------------------------------- the per-frame API */
 
 /* The entries of video_scale.c's scalers[] that are pure pixel replication.
    Everything else in that table interpolates. */
-static SDL_bool is_replicating_scaler(const char *name)
+static bool is_replicating_scaler(const char *name)
 {
 	return (SDL_strcmp(name, "1x")   == 0 ||
 	        SDL_strcmp(name, "None") == 0 ||   /* upstream's name for 1x */
 	        SDL_strcmp(name, "2x")   == 0 ||
 	        SDL_strcmp(name, "3x")   == 0 ||
-	        SDL_strcmp(name, "4x")   == 0) ? SDL_TRUE : SDL_FALSE;
+	        SDL_strcmp(name, "4x")   == 0);
 }
 
-SDL_bool sgi_glzoom_active(void)
+bool sgi_glzoom_active(void)
 {
 	int zoom;
 
 	if (state != GLZ_READY || main_window == NULL || scaling_mode != SCALE_CENTER)
-		return SDL_FALSE;
+		return false;
 
 	/*
 	 * rectzoom is integer pixel replication and nothing else, so only the
@@ -540,7 +537,7 @@ SDL_bool sgi_glzoom_active(void)
 	 * data in a const table.
 	 */
 	if (!is_replicating_scaler(scalers[scaler].name))
-		return SDL_FALSE;
+		return false;
 
 	/*
 	 * Deliberately NOT a test on the window size.
@@ -557,7 +554,7 @@ SDL_bool sgi_glzoom_active(void)
 	 * one-way surrender should be keyed on.
 	 */
 	zoom = (int)scalers[scaler].width / vga_width;
-	return (zoom >= 1 && zoom <= 4) ? SDL_TRUE : SDL_FALSE;
+	return (zoom >= 1 && zoom <= 4);
 }
 
 /*
@@ -599,7 +596,7 @@ void sgi_glzoom_release(void)
  * of zoom.
  *
  * rgb_palette[] cannot be used directly. palette.c packs it with
- * SDL_MapRGB(main_window_tex_format, ...) -- RGB888 on this target, i.e.
+ * SDL_MapRGB(main_window_tex_format, ...) -- XRGB8888 on this target, i.e.
  * 0x00RRGGBB -- while lrectwrite with PM_SIZE 32 wants IRIS GL's own cpack()
  * order, 0xAABBGGRR, with red in the LOW byte. Confirmed on hardware by the
  * reference colour bars in the spike. So keep a second table in that order and
@@ -613,13 +610,13 @@ static void sync_palette(void)
 		return;
 
 	SDL_memcpy(cached_rgb, rgb_palette, sizeof cached_rgb);
-	palette_valid = SDL_TRUE;
+	palette_valid = true;
 
 	for (int i = 0; i < 256; ++i)
 	{
 		Uint8 r, g, b;
 
-		SDL_GetRGB(rgb_palette[i], main_window_tex_format, &r, &g, &b);
+		SDL_GetRGB(rgb_palette[i], main_window_tex_format, NULL, &r, &g, &b);
 		cpack_palette[i] = ((Uint32)0xff << 24) | ((Uint32)b << 16) |
 		                   ((Uint32)g << 8) | (Uint32)r;
 	}

@@ -1,7 +1,7 @@
 #!/bin/sh
 # opt-flags.sh <compiler> -- print the optimisation flags of a release build.
 #
-# The one place for all three stages: cross-env.sh asks it for SDL2 and SDL_net,
+# The one place for all three stages: cross-env.sh asks it for SDL and SDL_net,
 # the Makefile for the game. OPT_FLAGS overrides it, in the environment of the two
 # scripts and on make's command line.
 #

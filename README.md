@@ -132,7 +132,7 @@ Add `--branch 1.1` to get the sources of the release.
 If you already cloned without `--recurse-submodules`:
 
 ```sh
-git submodule update --init external/sdl2-irix
+git submodule update --init --recursive
 ```
 
 ## Building
@@ -140,13 +140,19 @@ git submodule update --init external/sdl2-irix
 Three stages, all producing MIPS/IRIX artifacts:
 
 ```sh
-./build-sdl2.sh        # Stage 1  -> lib/lib/libSDL2.a
-./build-sdl2_net.sh    # Stage 1b -> lib/lib/libSDL2_net.a
+./build-sdl3.sh        # Stage 1  -> lib/lib/libSDL3.a
+./build-sdl3_net.sh    # Stage 1b -> lib/lib/libSDL3_net.a
 make                   # Stage 2  -> opentyrian2000.bin
 ```
 
-**`build-sdl2.sh` wipes all of `lib/`, so Stage 1b must run after it, never
-before.** `make` then fails its `check-sdl2` test if you get the order wrong.
+**`build-sdl3.sh` wipes all of `lib/`, so Stage 1b must run after it, never
+before.** `make` then fails its `check-sdl` test if you get the order wrong.
+
+The compiler is GCC 16.2 of
+[SGI_Toolchain](https://github.com/kulichbulich/SGI_Toolchain); give its directory in
+`TOOL`, for the scripts in the environment and for `make` on the command line. SDL3
+has not been tried with an older one. Release 1.1 and before used SDL 2.0.14 and
+`build-sdl2.sh`.
 
 Single-player only, skipping Stage 1b entirely:
 
@@ -170,7 +176,7 @@ set `OPT_FLAGS` for the two scripts and give it to `make`:
 
 ```sh
 export OPT_FLAGS=-O2
-./build-sdl2.sh && ./build-sdl2_net.sh && make OPT_FLAGS="$OPT_FLAGS -g"
+./build-sdl3.sh && ./build-sdl3_net.sh && make OPT_FLAGS="$OPT_FLAGS -g"
 ```
 
 At `-O2` the game is expected to compile with **zero warnings**; SDL prints a few,
@@ -260,8 +266,8 @@ finishes.
 
 ```
 external/
-├── sdl2-irix/            submodule -> our fork of the IRIX SDL2 port
-└── sdl2_net/             vendored, frozen (see its PROVENANCE.md)
+├── SDL/                  submodule -> our fork of SDL3, branch irix
+└── SDL_net/              submodule -> our fork of SDL3_net, branch irix
 compat/                   IRIX shims, force-included into the game via -include
 opentyrian2000-master/    vendored game source; almost untouched, see below
 config/                   ready-made opentyrian.cfg variants for perf testing
@@ -276,12 +282,12 @@ lib/, build/              generated; both gitignored
 
 **Fixes for IRIX never go into the game source.** They are isolated in `compat/`
 — missing libc prototypes via a force-included header, and a handful of SDL
-calls redirected through wrappers with function-like macros. The only edits in
-`opentyrian2000-master/src` are in `opentyr.c`, `video.c` and `config.c`, where
-this port offers just the centred scaling mode and defaults to the 2x scaler; no
-macro could reach those.
+calls redirected through wrappers with function-like macros. The edits in
+`opentyrian2000-master/src` are the port from SDL2 to SDL3, and `opentyr.c`,
+`video.c` and `config.c`, where this port offers just the centred scaling mode and
+defaults to the 2x scaler; no macro could reach those.
 
-SDL2 could not be handled that way — some of its bugs are inside static
+SDL could not be handled that way — some of its bugs are inside static
 functions no macro can reach — so it is a submodule pointing at our fork, one
 commit per fix.
 
@@ -293,7 +299,7 @@ Read these before changing anything:
 | --- | --- |
 | [CLAUDE.md](CLAUDE.md) | the operational summary: every build knob, what it costs, how to verify it took effect |
 | [PORTING.md](PORTING.md) | the narrative: design rationale, every bug found and its fix |
-| [SDL-CHANGES.md](SDL-CHANGES.md) | what was changed in SDL2 and why, including which fixes form one chain |
+| [SDL-CHANGES.md](SDL-CHANGES.md) | up to release 1.1: what was changed in SDL2 and why |
 | [doc/BENCHMARK.md](doc/BENCHMARK.md) | frame rates on a real O2, the exact configuration, and how to repeat them |
 | [rse/README.md](rse/README.md) | the RPM package for SGUG-RSE: building, installing, what was tested |
 
@@ -308,15 +314,15 @@ Three things in there that repeatedly cost time and are worth knowing up front:
   not ship that file, so it persists across runs and silently differs between
   measurements. A reading pinned within ~1 fps of a cap is measuring the
   throttle.
-- **Changing SDL2 takes two commits.** The build uses the submodule's working
+- **Changing SDL takes two commits.** The build uses the submodule's working
   tree, so a fix is live locally the moment you save it — while the pointer
   recorded here still names the previous commit. Commit in
-  `external/sdl2-irix`, then commit the moved pointer in this repository, or a
+  `external/SDL`, then commit the moved pointer in this repository, or a
   fresh clone builds without your fix and says nothing.
 
 ## Licensing
 
-OpenTyrian2000 is GPL-2.0; SDL2 and SDL_net are zlib. The Tyrian 2000 data
+OpenTyrian2000 is GPL-2.0; SDL and SDL_net are zlib, and mips-pseudo-simd in SDL is MIT. The Tyrian 2000 data
 files in `data/` are distributed as freeware by permission of the original
 author. Nothing here redistributes the commercial Tyrian 2.1 data set — and
 `make deploy` refuses to stage one.

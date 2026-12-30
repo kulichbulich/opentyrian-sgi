@@ -21,7 +21,7 @@
 
 #include "opentyr.h"
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #define vga_width 320
 #define vga_height 200
@@ -44,9 +44,10 @@ extern SDL_Surface *game_screen;
 extern SDL_Surface *VGAScreen2;
 
 extern SDL_Window *main_window;
-extern SDL_PixelFormat *main_window_tex_format;
+extern const SDL_PixelFormatDetails *main_window_tex_format;
 
 void init_video(void);
+int video_num_displays(void);
 
 void video_on_win_resize(void);
 void reinit_fullscreen(int new_display);

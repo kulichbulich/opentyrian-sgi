@@ -44,7 +44,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include "opentyr.h"
 #include "palette.h"
@@ -74,13 +74,14 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 		return;
 	}
 
-	SDL_QueryTexture(dst_texture, NULL, NULL, &dst_width, &dst_height);
+	dst_width = dst_texture->w;
+	dst_height = dst_texture->h;
 
 	const int height = vga_height,
 	          width  = vga_width,
 	          scale  = dst_width / width;
 
-	if (sgi_lock_texture(dst_texture, NULL, &tmp_ptr, &dst_pitch) != 0)
+	if (!sgi_lock_texture(dst_texture, NULL, &tmp_ptr, &dst_pitch))
 		return;
 
 	const Uint8 *src = src_surface->pixels;
@@ -91,7 +92,7 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 	   handed it to us), one byte per pixel. So this replicates palette *indices*
 	   and never touches rgb_palette[] at all -- the X colormap does the colour
 	   lookup in hardware. A quarter of the bytes of the 32-bit path, and the
-	   SDL_RenderCopy that would otherwise write them all a second time is gone.
+	   SDL_RenderTexture that would otherwise write them all a second time is gone.
 
 	   Checked here rather than assumed, because the predicate also covers the
 	   scaling mode and window size, which the player can change at runtime; when
@@ -150,7 +151,7 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 	   pitch = 4 * dst_width), but check rather than assume -- an unaligned `sd`
 	   traps on MIPS, and a texture of some other width would be a silent
 	   landmine. Also require room for every row the loop writes ahead. */
-	const SDL_bool aligned =
+	const bool aligned =
 		(dst_height >= scale * height) &&
 		((((uintptr_t)dst | (uintptr_t)(unsigned int)dst_pitch) & 7u) == 0);
 

@@ -26,7 +26,7 @@
 #include "video.h"
 #include "video_scale.h"
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include <stdio.h>
 
@@ -42,10 +42,10 @@ Sint32 mouse_x, mouse_y;
 
 bool windowHasFocus;
 
-Uint8 keysactive[SDL_NUM_SCANCODES];
+Uint8 keysactive[SDL_SCANCODE_COUNT];
 
 bool new_text;
-char last_text[SDL_TEXTINPUTEVENT_TEXT_SIZE];
+char last_text[LAST_TEXT_SIZE];
 
 static bool mouseRelativeEnabled;
 
@@ -94,21 +94,20 @@ void wait_noinput(JE_boolean keyboard, JE_boolean mouse, JE_boolean joystick)
 
 void init_keyboard(void)
 {
-	//SDL_EnableKeyRepeat(500, 60); TODO Find if SDL2 has an equivalent.
+	//SDL_EnableKeyRepeat(500, 60); TODO Find if SDL3 has an equivalent.
 
 	newkey = newmouse = false;
 	keydown = mousedown = false;
 
-	SDL_ShowCursor(SDL_FALSE);
+	SDL_HideCursor();
+	SDL_StartTextInput(main_window);
 
-#if SDL_VERSION_ATLEAST(2, 26, 0)
 	SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "1");
-#endif
 }
 
 void mouseSetRelative(bool enable)
 {
-	SDL_SetRelativeMouseMode(enable && windowHasFocus);
+	SDL_SetWindowRelativeMouseMode(main_window, enable && windowHasFocus);
 
 	mouseRelativeEnabled = enable;
 
@@ -151,51 +150,46 @@ void service_SDL_events(JE_boolean clear_new)
 	{
 		switch (ev.type)
 		{
-			case SDL_WINDOWEVENT:
-				switch (ev.window.event)
-				{
-				case SDL_WINDOWEVENT_FOCUS_LOST:
-					windowHasFocus = false;
+			case SDL_EVENT_WINDOW_FOCUS_LOST:
+				windowHasFocus = false;
 
-					mouseSetRelative(mouseRelativeEnabled);
-					break;
-
-				case SDL_WINDOWEVENT_FOCUS_GAINED:
-					windowHasFocus = true;
-
-					mouseSetRelative(mouseRelativeEnabled);
-					break;
-
-				case SDL_WINDOWEVENT_RESIZED:
-					video_on_win_resize();
-					break;
-				}
+				mouseSetRelative(mouseRelativeEnabled);
 				break;
 
-			case SDL_KEYDOWN:
+			case SDL_EVENT_WINDOW_FOCUS_GAINED:
+				windowHasFocus = true;
+
+				mouseSetRelative(mouseRelativeEnabled);
+				break;
+
+			case SDL_EVENT_WINDOW_RESIZED:
+				video_on_win_resize();
+				break;
+
+			case SDL_EVENT_KEY_DOWN:
 				/* <alt><enter> toggle fullscreen */
-				if (ev.key.keysym.mod & KMOD_ALT && ev.key.keysym.scancode == SDL_SCANCODE_RETURN)
+				if (ev.key.mod & SDL_KMOD_ALT && ev.key.scancode == SDL_SCANCODE_RETURN)
 				{
 					toggle_fullscreen();
 					break;
 				}
 
-				keysactive[ev.key.keysym.scancode] = 1;
+				keysactive[ev.key.scancode] = 1;
 
 				newkey = true;
-				lastkey_scan = ev.key.keysym.scancode;
-				lastkey_mod = ev.key.keysym.mod;
+				lastkey_scan = ev.key.scancode;
+				lastkey_mod = ev.key.mod;
 				keydown = true;
 
 				mouseInactive = true;
 				return;
 
-			case SDL_KEYUP:
-				keysactive[ev.key.keysym.scancode] = 0;
+			case SDL_EVENT_KEY_UP:
+				keysactive[ev.key.scancode] = 0;
 				keydown = false;
 				return;
 
-			case SDL_MOUSEMOTION:
+			case SDL_EVENT_MOUSE_MOTION:
 				mouse_x = ev.motion.x;
 				mouse_y = ev.motion.y;
 				mapWindowPointToScreen(&mouse_x, &mouse_y);
@@ -207,25 +201,28 @@ void service_SDL_events(JE_boolean clear_new)
 				}
 
 				// Show system mouse pointer if outside screen.
-				SDL_ShowCursor(mouse_x < 0 || mouse_x >= vga_width ||
-				               mouse_y < 0 || mouse_y >= vga_height ? SDL_TRUE : SDL_FALSE);
+				if (mouse_x < 0 || mouse_x >= vga_width ||
+				    mouse_y < 0 || mouse_y >= vga_height)
+					SDL_ShowCursor();
+				else
+					SDL_HideCursor();
 
 				if (ev.motion.xrel != 0 || ev.motion.yrel != 0)
 					mouseInactive = false;
 				break;
 
-			case SDL_MOUSEBUTTONDOWN:
+			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 				mouseInactive = false;
 
 				// fall through
-			case SDL_MOUSEBUTTONUP:
-				mapWindowPointToScreen(&ev.button.x, &ev.button.y);
-				if (ev.type == SDL_MOUSEBUTTONDOWN)
+			case SDL_EVENT_MOUSE_BUTTON_UP:
+				if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN)
 				{
 					newmouse = true;
 					lastmouse_but = ev.button.button;
 					lastmouse_x = ev.button.x;
 					lastmouse_y = ev.button.y;
+					mapWindowPointToScreen(&lastmouse_x, &lastmouse_y);
 					mousedown = true;
 				}
 				else
@@ -264,15 +261,15 @@ void service_SDL_events(JE_boolean clear_new)
 				}
 				break;
 
-			case SDL_TEXTINPUT:
+			case SDL_EVENT_TEXT_INPUT:
 				SDL_strlcpy(last_text, ev.text.text, COUNTOF(last_text));
 				new_text = true;
 				break;
 
-			case SDL_TEXTEDITING:
+			case SDL_EVENT_TEXT_EDITING:
 				break;
 
-			case SDL_QUIT:
+			case SDL_EVENT_QUIT:
 				/* TODO: Call the cleanup code here. */
 				exit(0);
 				break;

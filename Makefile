@@ -1,10 +1,10 @@
 # Makefile — Stage 2: cross-compile OpenTyrian2000 for SGI (IRIX 6.5, N32 ABI).
 #
-# Prerequisite: run ./build-sdl2.sh first so that $(SDL2_STAGE) contains a
-# cross-built libSDL2.a + headers.
+# Prerequisite: run ./build-sdl3.sh first so that $(SDL_STAGE) contains a
+# cross-built libSDL3.a + headers.
 #
 # Modelled on Develop/test/Makefile (the proven N32 + X11 cross-build), extended
-# to compile the whole game and link it against the freshly built IRIX SDL2.
+# to compile the whole game and link it against the freshly built IRIX SDL3.
 
 # --- Paths (kept in sync with cross-env.sh) ----------------------------------
 # Nothing here is hardcoded to one machine. PROJECT_ROOT is derived from the
@@ -27,10 +27,10 @@ CROSS         = $(TOOL)/bin/mips-sgi-irix6n32-
 CC           = $(CROSS)gcc
 OBJDUMP      = $(CROSS)objdump
 
-# lib/   -> final build artifacts (staged SDL2 + SDL2_net from Stage 1/1b)
+# lib/   -> final build artifacts (staged SDL3 + SDL3_net from Stage 1/1b)
 # build/ -> all intermediate/auxiliary build trees (never a final deliverable)
 # data/  -> game data files staged on the host
-SDL2_STAGE = $(PROJECT_ROOT)/lib
+SDL_STAGE = $(PROJECT_ROOT)/lib
 BUILD_ROOT = $(PROJECT_ROOT)/build
 DATA_DIR   = $(PROJECT_ROOT)/data
 
@@ -78,7 +78,7 @@ LISTING    = $(TARGET:.bin=.lst)
 # lives in $(DEPLOY_DATA_DIR), see the deployment section below.)
 TYRIAN_DIR ?= /usr/local/share/games/opentyrian2000
 
-# Network multiplayer (SDL2_net). Build it first with ./build-sdl2_net.sh.
+# Network multiplayer (SDL3_net). Build it first with ./build-sdl3_net.sh.
 # Set WITH_NETWORK=0 to build a single-player-only binary.
 WITH_NETWORK ?= 1
 
@@ -153,7 +153,7 @@ VERSION_BANNER ?= 1
 # across rebuilds of the same commit -- a property worth keeping, and one that
 # has already been used to prove a large restructuring changed no code.
 PORT_VERSION := $(shell git -C $(PROJECT_ROOT) describe --tags --always --dirty 2>/dev/null || echo unknown)
-SDL_REVISION := $(shell git -C $(PROJECT_ROOT)/external/sdl2-irix describe --tags --always --dirty 2>/dev/null || echo unknown)
+SDL_REVISION := $(shell git -C $(PROJECT_ROOT)/external/SDL describe --tags --always --dirty 2>/dev/null || echo unknown)
 COMMIT_DATE  := $(shell git -C $(PROJECT_ROOT) log -1 --format=%cs 2>/dev/null || echo unknown)
 
 # --- Sources / objects -------------------------------------------------------
@@ -182,6 +182,11 @@ $(OBJDIR)/params.o: CPPFLAGS += -D'JE_paramCheck(a,b)=sgi_stock_param_check(a,b)
 # --modeswitch: fullscreen in the smallest video mode the picture fits in. No
 # build switch, because it does nothing unless the option is given.
 COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_modeswitch.c
+
+# network.c's SDL_net 2 calls on top of SDL3_net. See compat/SDL_net.h.
+ifeq ($(WITH_NETWORK),1)
+COMPAT_SRCS += $(PROJECT_ROOT)/compat/sgi_net.c
+endif
 
 # Hardware zoom through IRIS GL. Its own TU because it is the only place that
 # touches libgl.so, and it does that with dlopen -- NOT -lgl, which makes this
@@ -251,7 +256,8 @@ COMPAT_OBJS = $(patsubst $(PROJECT_ROOT)/compat/%.c,$(OBJDIR)/compat_%.o,$(COMPA
 
 # --- Flags -------------------------------------------------------------------
 ABIFLAGS   = -mabi=n32
-SDL_CFLAGS = -I$(SDL2_STAGE)/include -I$(SDL2_STAGE)/include/SDL2 -D_REENTRANT
+# compat/ has the SDL_net.h that network.h includes.
+SDL_CFLAGS = -I$(SDL_STAGE)/include -I$(PROJECT_ROOT)/compat -D_REENTRANT
 
 # -include'd into every translation unit: the sysroot's stdio.h declares no
 # snprintf/vsnprintf at all (symbols exist in libc.so, prototype is just
@@ -326,8 +332,8 @@ COMPAT_CPPFLAGS = $(filter-out $(COMPAT_INC),$(CPPFLAGS)) -I$(GAME_SRC) -I$(OBJD
 
 ifeq ($(WITH_NETWORK),1)
 CPPFLAGS  += -DWITH_NETWORK
-# libSDL2_net is static and calls into IRIX sockets -> -lsocket -lnsl
-NET_LIBS   = -lSDL2_net -lsocket -lnsl
+# libSDL3_net is static and calls into IRIX sockets -> -lsocket -lnsl
+NET_LIBS   = -lSDL3_net -lsocket -lnsl
 endif
 
 CFLAGS     = $(ABIFLAGS) -std=iso9899:1999 $(OPT_FLAGS) \
@@ -378,23 +384,23 @@ DEPLOY_DATA_DIR ?= $(DATA_DIR)/tyrian2000
 # 1280x1024 desktop needs 2*(1024+16) = 2080 px of host display height.
 DEPLOY_CFG ?= $(PROJECT_ROOT)/config/opentyrian-B-2x-center.cfg
 
-# Static SDL2 must be followed by every library it depends on, in order:
+# Static SDL3 must be followed by every library it depends on, in order:
 #   dmedia audio -> -laudio -ldmedia ; x11 video -> -lX11 -lXext ; threads -> -lpthread
-LDFLAGS    = $(ABIFLAGS) -L$(SDL2_STAGE)/lib -L$(SYSROOT)/lib32
-# SDL2_net must precede SDL2 (it uses SDL_malloc/SDL_GetError from it).
-LDLIBS     = $(NET_LIBS) -lSDL2 -lX11 -lXext -laudio -ldmedia -lpthread -lm
+LDFLAGS    = $(ABIFLAGS) -L$(SDL_STAGE)/lib -L$(SYSROOT)/lib32
+# SDL3_net must precede SDL3 (it uses SDL_malloc/SDL_GetError from it).
+LDLIBS     = $(NET_LIBS) -lSDL3 -lX11 -lXext -laudio -ldmedia -lpthread -lm
 
 # -----------------------------------------------------------------------------
-.PHONY: all clean check-sdl2 check-submodule deploy sgi_deploy debug release
+.PHONY: all clean check-sdl check-submodule deploy sgi_deploy debug release
 
-all: check-submodule check-sdl2 $(TARGET)
+all: check-submodule check-sdl $(TARGET)
 
 # Re-enter make rather than setting variables here: OBJDIR, TARGET and the flags
 # are all read before any rule body runs, so a target cannot change them.
 debug:
 	@$(MAKE) --no-print-directory BUILD_TYPE=debug all
 
-# Say so when the SDL2 the build is about to use is not the SDL2 this repository
+# Say so when the SDL3 the build is about to use is not the SDL3 this repository
 # records. See "Stale-build traps" #5 in CLAUDE.md; this is that trap, caught.
 #
 # THE TEST IS THE COMMIT, NOT THE BRANCH NAME, and that is not a detail. A fresh
@@ -413,60 +419,61 @@ debug:
 #   SUBMODULE_CHECK=error   fail instead of warning
 #   SUBMODULE_CHECK=off     say nothing
 SUBMODULE_CHECK ?= warn
+SDL_SUBMODULE = $(PROJECT_ROOT)/external/SDL
 
 check-submodule:
 ifneq ($(SUBMODULE_CHECK),off)
 	@# Silent when there is no git or no submodule checkout: an exported tarball
 	@# has neither, and must still build.
-	@if git -C "$(SDL2_SUBMODULE)" rev-parse HEAD >/dev/null 2>&1 && \
+	@if git -C "$(SDL_SUBMODULE)" rev-parse HEAD >/dev/null 2>&1 && \
 	    git -C "$(PROJECT_ROOT)" rev-parse HEAD >/dev/null 2>&1; then \
-	  recorded=$$(git -C "$(PROJECT_ROOT)" ls-tree HEAD external/sdl2-irix 2>/dev/null | awk '{print $$3}'); \
-	  actual=$$(git -C "$(SDL2_SUBMODULE)" rev-parse HEAD); \
-	  branch=$$(git -C "$(SDL2_SUBMODULE)" branch --show-current); \
-	  dirty=$$(git -C "$(SDL2_SUBMODULE)" status --porcelain); \
+	  recorded=$$(git -C "$(PROJECT_ROOT)" ls-tree HEAD external/SDL 2>/dev/null | awk '{print $$3}'); \
+	  actual=$$(git -C "$(SDL_SUBMODULE)" rev-parse HEAD); \
+	  branch=$$(git -C "$(SDL_SUBMODULE)" branch --show-current); \
+	  dirty=$$(git -C "$(SDL_SUBMODULE)" status --porcelain); \
 	  bad=0; \
 	  if [ -n "$$recorded" ] && [ "$$recorded" != "$$actual" ]; then \
 	    bad=1; \
-	    echo "$(SUBMODULE_CHECK): the SDL2 submodule is not at the commit this repository records."; \
+	    echo "$(SUBMODULE_CHECK): the SDL3 submodule is not at the commit this repository records."; \
 	    echo "         recorded $$(echo $$recorded | cut -c1-7)  <- what a fresh clone would build"; \
 	    echo "         checked out $$(echo $$actual | cut -c1-7)$${branch:+ on branch '$$branch'}  <- what THIS build uses"; \
 	    echo "         Commit the pointer here, or: git submodule update"; \
 	  fi; \
 	  if [ -n "$$dirty" ]; then \
 	    bad=1; \
-	    echo "$(SUBMODULE_CHECK): the SDL2 submodule has uncommitted changes; this build includes"; \
+	    echo "$(SUBMODULE_CHECK): the SDL3 submodule has uncommitted changes; this build includes"; \
 	    echo "         them and a fresh clone would not:"; \
-	    git -C "$(SDL2_SUBMODULE)" status --short | sed 's/^/           /'; \
+	    git -C "$(SDL_SUBMODULE)" status --short | sed 's/^/           /'; \
 	  fi; \
 	  if [ $$bad = 1 ] && [ "$(SUBMODULE_CHECK)" = error ]; then exit 1; fi; \
 	fi
 endif
 
-check-sdl2:
-	@test -f "$(SDL2_STAGE)/lib/libSDL2.a" || { \
-	  echo "ERROR: $(SDL2_STAGE)/lib/libSDL2.a not found."; \
-	  echo "       Run ./build-sdl2.sh first (Stage 1)."; exit 1; }
+check-sdl:
+	@test -f "$(SDL_STAGE)/lib/libSDL3.a" || { \
+	  echo "ERROR: $(SDL_STAGE)/lib/libSDL3.a not found."; \
+	  echo "       Run ./build-sdl3.sh first (Stage 1)."; exit 1; }
 ifeq ($(WITH_NETWORK),1)
-	@test -f "$(SDL2_STAGE)/lib/libSDL2_net.a" || { \
-	  echo "ERROR: $(SDL2_STAGE)/lib/libSDL2_net.a not found."; \
-	  echo "       Run ./build-sdl2_net.sh (Stage 1b), or build with WITH_NETWORK=0."; exit 1; }
+	@test -f "$(SDL_STAGE)/lib/libSDL3_net.a" || { \
+	  echo "ERROR: $(SDL_STAGE)/lib/libSDL3_net.a not found."; \
+	  echo "       Run ./build-sdl3_net.sh (Stage 1b), or build with WITH_NETWORK=0."; exit 1; }
 endif
 
 # Link against the Stage 1/1b archives *by dependency*, not just by -l.
 #
-# libSDL2.a is statically linked in, so a rebuilt SDL2 changes this binary --
-# but make cannot know that from `-lSDL2` alone. Without these prerequisites,
-# re-running build-sdl2.sh and then `make` leaves the old binary in place,
+# libSDL3.a is statically linked in, so a rebuilt SDL3 changes this binary --
+# but make cannot know that from `-lSDL3` alone. Without these prerequisites,
+# re-running build-sdl3.sh and then `make` leaves the old binary in place,
 # because no .o got newer: the fix appears to have been built and deployed while
 # the running binary still contains the old SDL. Third variant of this trap in
 # this project (see also the .build-flags stamp below), and the most misleading,
 # since Stage 1 takes minutes and looks like it did something.
-SDL2_LINK_LIBS = $(SDL2_STAGE)/lib/libSDL2.a
+SDL_LINK_LIBS = $(SDL_STAGE)/lib/libSDL3.a
 ifeq ($(WITH_NETWORK),1)
-SDL2_LINK_LIBS += $(SDL2_STAGE)/lib/libSDL2_net.a
+SDL_LINK_LIBS += $(SDL_STAGE)/lib/libSDL3_net.a
 endif
 
-$(TARGET): $(OBJS) $(COMPAT_OBJS) $(SDL2_LINK_LIBS)
+$(TARGET): $(OBJS) $(COMPAT_OBJS) $(SDL_LINK_LIBS)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(COMPAT_OBJS) $(LDLIBS)
 	$(OBJDUMP) -D $@ > $(LISTING)
 
@@ -653,7 +660,7 @@ sgi_deploy: deploy
 #
 # Strict on purpose. A release is a thing other people will hold on to, so it
 # must be reproducible from a name: HEAD has to sit exactly on a tag, the tree
-# has to be clean, and the SDL2 submodule has to be both clean and at the commit
+# has to be clean, and the SDL3 submodule has to be both clean and at the commit
 # this repository records. That last one matters more than it looks -- shipping a
 # binary built from an uncommitted submodule state means nobody, including you
 # later, can rebuild it.
@@ -694,15 +701,15 @@ ifneq ($(ALLOW_DIRTY),1)
 	  echo "ERROR: working tree is not clean -- the release would not match the tag."; \
 	  git -C $(PROJECT_ROOT) status --short | sed 's/^/         /'; \
 	  echo "       Commit or stash, or:  make release ALLOW_DIRTY=1"; exit 1; }
-	@test -z "$$(git -C $(SDL2_SUBMODULE) status --porcelain)" || { \
-	  echo "ERROR: the SDL2 submodule has uncommitted changes."; \
+	@test -z "$$(git -C $(SDL_SUBMODULE) status --porcelain)" || { \
+	  echo "ERROR: the SDL3 submodule has uncommitted changes."; \
 	  echo "       The binary would be unbuildable by anyone else, including you."; \
-	  git -C $(SDL2_SUBMODULE) status --short | sed 's/^/         /'; exit 1; }
-	@test "$$(git -C $(PROJECT_ROOT) ls-tree HEAD external/sdl2-irix | awk '{print $$3}')" \
-	    = "$$(git -C $(SDL2_SUBMODULE) rev-parse HEAD)" || { \
+	  git -C $(SDL_SUBMODULE) status --short | sed 's/^/         /'; exit 1; }
+	@test "$$(git -C $(PROJECT_ROOT) ls-tree HEAD external/SDL | awk '{print $$3}')" \
+	    = "$$(git -C $(SDL_SUBMODULE) rev-parse HEAD)" || { \
 	  echo "ERROR: the recorded submodule pointer is not where the submodule stands."; \
-	  echo "       recorded: $$(git -C $(PROJECT_ROOT) ls-tree HEAD external/sdl2-irix | awk '{print $$3}')"; \
-	  echo "       actual:   $$(git -C $(SDL2_SUBMODULE) rev-parse HEAD)"; \
+	  echo "       recorded: $$(git -C $(PROJECT_ROOT) ls-tree HEAD external/SDL | awk '{print $$3}')"; \
+	  echo "       actual:   $$(git -C $(SDL_SUBMODULE) rev-parse HEAD)"; \
 	  echo "       Commit the submodule pointer in this repository first."; exit 1; }
 endif
 	@rm -rf "$(RELEASE_STAGE)"
@@ -746,45 +753,3 @@ clean:
 	rm -rf $(BUILD_ROOT)/obj $(BUILD_ROOT)/obj-debug \
 	       opentyrian2000.bin opentyrian2000.lst \
 	       opentyrian2000-debug.bin opentyrian2000-debug.lst
-
-# --- SDL2 patch series (generated on demand, NOT committed) -------------------
-# Write patches/sdl2-irix/ from the submodule's branch. The output is
-# gitignored: run this when you actually need the files, e.g. to send A2/A4/A5
-# upstream.
-#
-# Note the direction: these patches are an OUTPUT, never an input. Nothing
-# applies them -- the submodule already carries the changes as commits, and
-# `git rebase` is what moves them onto a newer upstream. Deleting the output
-# directory affects neither the build nor a rebase.
-#
-# They are deliberately not committed. A generated artefact checked into a
-# repository goes stale the first time someone commits to the submodule and
-# forgets to regenerate -- which is the exact flaw that made SDL-CHANGES.md's
-# hand-written grep checklist untrustworthy. Better to have no copy than a
-# copy that quietly disagrees with the submodule.
-#
-# A2, A4 and A5 are generic X11 backend bugs and are the upstream candidates;
-# B (diagnostics) sits at the tip so it can be left out in one step, and C1/C2
-# are IRIX-specific and belong to nobody else.
-SDL2_SUBMODULE = $(PROJECT_ROOT)/external/sdl2-irix
-PATCH_DIR      = $(PROJECT_ROOT)/patches/sdl2-irix
-
-.PHONY: sdl-patches
-sdl-patches:
-	@# -e, not -d: in a checked-out submodule .git is a *file* holding a
-	@# "gitdir:" pointer into the superproject's .git/modules/.
-	@test -e $(SDL2_SUBMODULE)/.git || { \
-	  echo "ERROR: submodule not checked out:"; \
-	  echo "         git submodule update --init external/sdl2-irix"; \
-	  exit 1; }
-	@git -C $(SDL2_SUBMODULE) rev-parse --verify -q upstream/main >/dev/null || { \
-	  echo "ERROR: no upstream/main in the submodule. Add the remote and fetch:"; \
-	  echo "         git -C external/sdl2-irix remote add upstream \\"; \
-	  echo "             https://codeberg.org/IRIXNet-Development/sdl2-irix.git"; \
-	  echo "         git -C external/sdl2-irix fetch upstream"; \
-	  exit 1; }
-	@rm -f $(PATCH_DIR)/*.patch
-	@mkdir -p $(PATCH_DIR)
-	@git -C $(SDL2_SUBMODULE) format-patch --no-signature -o $(PATCH_DIR) \
-	     upstream/main..HEAD | sed 's|^|  |'
-	@echo "regenerated $(PATCH_DIR)"

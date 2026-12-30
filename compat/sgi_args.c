@@ -24,7 +24,7 @@
  * place is safe: parse_args() already permutes it.
  */
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include <stdio.h>
 
@@ -32,9 +32,9 @@
 
 extern void sgi_stock_param_check(int argc, char *argv[]);
 
-static SDL_bool fps_enabled;
+static bool fps_enabled;
 
-SDL_bool sgi_fps_enabled(void)
+bool sgi_fps_enabled(void)
 {
 	return fps_enabled;
 }
@@ -43,22 +43,22 @@ SDL_bool sgi_fps_enabled(void)
    is what anyone actually types. `-fps` is deliberately not accepted: the
    game's short options are single letters, so it would read as -f -p -s, and
    quietly enabling one thing while disabling sound is worse than an error. */
-static SDL_bool is_fps_option(const char *arg)
+static bool is_fps_option(const char *arg)
 {
 	return (SDL_strcmp(arg, "--fps") == 0 ||
-	        SDL_strcmp(arg, "fps") == 0) ? SDL_TRUE : SDL_FALSE;
+	        SDL_strcmp(arg, "fps") == 0);
 }
 
-static SDL_bool is_modeswitch_option(const char *arg)
+static bool is_modeswitch_option(const char *arg)
 {
 	return (SDL_strcmp(arg, "--modeswitch") == 0 ||
-	        SDL_strcmp(arg, "modeswitch") == 0) ? SDL_TRUE : SDL_FALSE;
+	        SDL_strcmp(arg, "modeswitch") == 0);
 }
 
-static SDL_bool is_help_option(const char *arg)
+static bool is_help_option(const char *arg)
 {
 	return (SDL_strcmp(arg, "-h") == 0 ||
-	        SDL_strcmp(arg, "--help") == 0) ? SDL_TRUE : SDL_FALSE;
+	        SDL_strcmp(arg, "--help") == 0);
 }
 
 void JE_paramCheck(int argc, char *argv[])
@@ -69,7 +69,7 @@ void JE_paramCheck(int argc, char *argv[])
 	{
 		if (i > 0 && is_fps_option(argv[i]))
 		{
-			fps_enabled = SDL_TRUE;
+			fps_enabled = true;
 			continue;   /* consumed here; the game's parser never sees it */
 		}
 
@@ -105,7 +105,7 @@ void JE_paramCheck(int argc, char *argv[])
 		printf("sgi: --fps ignored, this build has no frame counter"
 		       " (built with FPS_COUNTER=0)\n");
 		fflush(stdout);
-		fps_enabled = SDL_FALSE;
+		fps_enabled = false;
 	}
 #endif
 

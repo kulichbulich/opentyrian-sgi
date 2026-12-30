@@ -18,14 +18,14 @@
  * sgi_compat.h (see the Makefile), so the SDL_Init called below is the real one
  * and not the macro that got us here.
  */
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include "sgi_version.h"
 
 #include <stdio.h>
 
-int
-sgi_sdl_init_verbose(Uint32 flags)
+bool
+sgi_sdl_init_verbose(SDL_InitFlags flags)
 {
     /* Line 1: what this build is. SGI_COMMIT_DATE is the *commit* date, not the
        build date -- a build timestamp would make otherwise identical builds
@@ -37,8 +37,8 @@ sgi_sdl_init_verbose(Uint32 flags)
        own compile-time ones, so they describe the headers this was built
        against; the revision is the submodule commit, which is what actually
        identifies the fix set (see SDL-CHANGES.md). */
-    printf("sgi: SDL2 %d.%d.%d, submodule %s\n",
-           SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_PATCHLEVEL,
+    printf("sgi: SDL3 %d.%d.%d, submodule %s\n",
+           SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION,
            SGI_SDL_REVISION);
 
     /* stdout is a pipe or a file often enough on this target (the emulator's

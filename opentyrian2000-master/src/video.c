@@ -48,7 +48,7 @@ SDL_Surface *game_screen;
 
 SDL_Window *main_window = NULL;
 static SDL_Renderer *main_window_renderer = NULL;
-SDL_PixelFormat *main_window_tex_format = NULL;
+const SDL_PixelFormatDetails *main_window_tex_format = NULL;
 static SDL_Texture *main_window_texture = NULL;
 
 static ScalerFunction scaler_function;
@@ -68,7 +68,11 @@ void init_video(void)
 	if (SDL_WasInit(SDL_INIT_VIDEO))
 		return;
 
-	if (SDL_InitSubSystem(SDL_INIT_VIDEO) == -1)
+	// SDL 2 finished a change of the window before it returned, and the code below
+	// asks for the new size right away.
+	SDL_SetHint(SDL_HINT_VIDEO_SYNC_WINDOW_OPERATIONS, "1");
+
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 	{
 		fprintf(stderr, "error: failed to initialize SDL video: %s\n", SDL_GetError());
 		exit(1);
@@ -76,9 +80,9 @@ void init_video(void)
 
 	// Create the software surfaces that the game renders to. These are all 320x200x8 regardless
 	// of the window size or monitor resolution.
-	VGAScreen = VGAScreenSeg = SDL_CreateRGBSurface(0, vga_width, vga_height, 8, 0, 0, 0, 0);
-	VGAScreen2 = SDL_CreateRGBSurface(0, vga_width, vga_height, 8, 0, 0, 0, 0);
-	game_screen = SDL_CreateRGBSurface(0, vga_width, vga_height, 8, 0, 0, 0, 0);
+	VGAScreen = VGAScreenSeg = SDL_CreateSurface(vga_width, vga_height, SDL_PIXELFORMAT_INDEX8);
+	VGAScreen2 = SDL_CreateSurface(vga_width, vga_height, SDL_PIXELFORMAT_INDEX8);
+	game_screen = SDL_CreateSurface(vga_width, vga_height, SDL_PIXELFORMAT_INDEX8);
 
 	// The game code writes to surface->pixels directly without locking, so make sure that we
 	// indeed created software surfaces that support this.
@@ -90,9 +94,16 @@ void init_video(void)
 
 	// Create the window with a temporary initial size, hidden until we set up the
 	// scaler and find the true window size
-	main_window = SDL_CreateWindow(opentyrian_str,
-		SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-		vga_width, vga_height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
+	const SDL_PropertiesID props = SDL_CreateProperties();
+	SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, opentyrian_str);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, vga_width);
+	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, vga_height);
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
+	main_window = SDL_CreateWindowWithProperties(props);
+	SDL_DestroyProperties(props);
 
 	if (main_window == NULL)
 	{
@@ -119,16 +130,16 @@ void deinit_video(void)
 
 	SDL_DestroyWindow(main_window);
 
-	SDL_FreeSurface(VGAScreenSeg);
-	SDL_FreeSurface(VGAScreen2);
-	SDL_FreeSurface(game_screen);
+	SDL_DestroySurface(VGAScreenSeg);
+	SDL_DestroySurface(VGAScreen2);
+	SDL_DestroySurface(game_screen);
 
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);
 }
 
 static void init_renderer(void)
 {
-	main_window_renderer = SDL_CreateRenderer(main_window, -1, 0);
+	main_window_renderer = SDL_CreateRenderer(main_window, NULL);
 
 	if (main_window_renderer == NULL)
 	{
@@ -151,11 +162,11 @@ static void init_texture(void)
 	assert(main_window_renderer != NULL);
 
 	int bpp = 32; // TODOSDL2
-	Uint32 format = bpp == 32 ? SDL_PIXELFORMAT_RGB888 : SDL_PIXELFORMAT_RGB565;
+	SDL_PixelFormat format = bpp == 32 ? SDL_PIXELFORMAT_XRGB8888 : SDL_PIXELFORMAT_RGB565;
 	int scaler_w = scalers[scaler].width;
 	int scaler_h = scalers[scaler].height;
 
-	main_window_tex_format = SDL_AllocFormat(format);
+	main_window_tex_format = SDL_GetPixelFormatDetails(format);
 
 	main_window_texture = SDL_CreateTexture(main_window_renderer, format, SDL_TEXTUREACCESS_STREAMING, scaler_w, scaler_h);
 
@@ -174,16 +185,37 @@ static void deinit_texture(void)
 		main_window_texture = NULL;
 	}
 
-	if (main_window_tex_format != NULL)
-	{
-		SDL_FreeFormat(main_window_tex_format);
-		main_window_tex_format = NULL;
-	}
+	main_window_tex_format = NULL;
+}
+
+// The menu, the config file and fullscreen_display number the displays from 0.
+static SDL_DisplayID display_id(int display_index)
+{
+	int count = 0;
+	SDL_DisplayID *const ids = SDL_GetDisplays(&count);
+	const SDL_DisplayID id = display_index >= 0 && display_index < count ? ids[display_index] : 0;
+
+	SDL_free(ids);
+	return id;
+}
+
+int video_num_displays(void)
+{
+	int count = 0;
+
+	SDL_free(SDL_GetDisplays(&count));
+	return count;
 }
 
 static int window_get_display_index(void)
 {
-	return SDL_GetWindowDisplayIndex(main_window);
+	const SDL_DisplayID id = SDL_GetDisplayForWindow(main_window);
+
+	for (int i = video_num_displays() - 1; i > 0; --i)
+		if (display_id(i) == id)
+			return i;
+
+	return 0;
 }
 
 static void window_center_in_display(int display_index)
@@ -192,7 +224,7 @@ static void window_center_in_display(int display_index)
 	SDL_GetWindowSize(main_window, &win_w, &win_h);
 
 	SDL_Rect bounds;
-	SDL_GetDisplayBounds(display_index, &bounds);
+	SDL_GetDisplayBounds(display_id(display_index), &bounds);
 
 	SDL_SetWindowPosition(main_window, bounds.x + (bounds.w - win_w) / 2, bounds.y + (bounds.h - win_h) / 2);
 }
@@ -201,12 +233,12 @@ void reinit_fullscreen(int new_display)
 {
 	fullscreen_display = new_display;
 
-	if (fullscreen_display >= SDL_GetNumVideoDisplays())
+	if (fullscreen_display >= video_num_displays())
 	{
 		fullscreen_display = 0;
 	}
 
-	SDL_SetWindowFullscreen(main_window, SDL_FALSE);
+	SDL_SetWindowFullscreen(main_window, false);
 	SDL_SetWindowSize(main_window, scalers[scaler].width, scalers[scaler].height);
 
 	if (fullscreen_display == -1)
@@ -217,7 +249,7 @@ void reinit_fullscreen(int new_display)
 	{
 		window_center_in_display(fullscreen_display);
 
-		if (SDL_SetWindowFullscreen(main_window, SDL_WINDOW_FULLSCREEN_DESKTOP) != 0)
+		if (!SDL_SetWindowFullscreen(main_window, true))
 		{
 			reinit_fullscreen(-1);
 			return;
@@ -251,14 +283,14 @@ void toggle_fullscreen(void)
 	if (fullscreen_display != -1)
 		reinit_fullscreen(-1);
 	else
-		reinit_fullscreen(SDL_GetWindowDisplayIndex(main_window));
+		reinit_fullscreen(window_get_display_index());
 }
 
 bool init_scaler(unsigned int new_scaler)
 {
 	int w = scalers[new_scaler].width,
 	    h = scalers[new_scaler].height;
-	int bpp = main_window_tex_format->BitsPerPixel; // TODOSDL2
+	int bpp = main_window_tex_format->bits_per_pixel; // TODOSDL2
 
 	scaler = new_scaler;
 
@@ -311,7 +343,7 @@ bool set_scaling_mode_by_name(const char *name)
 
 void JE_clr256(SDL_Surface *screen)
 {
-	SDL_FillRect(screen, NULL, 0);
+	SDL_FillSurfaceRect(screen, NULL, 0);
 }
 
 void JE_showVGA(void) 
@@ -332,7 +364,8 @@ static void calc_dst_render_rect(SDL_Surface *const src_surface, SDL_Rect *const
 	switch (scaling_mode)
 	{
 	case SCALE_CENTER:
-		SDL_QueryTexture(main_window_texture, NULL, NULL, &dst_rect->w, &dst_rect->h);
+		dst_rect->w = main_window_texture->w;
+		dst_rect->h = main_window_texture->h;
 		break;
 	case SCALE_INTEGER:
 		dst_rect->w = src_surface->w;
@@ -384,7 +417,7 @@ static void calc_dst_render_rect(SDL_Surface *const src_surface, SDL_Rect *const
 
 static void scale_and_flip(SDL_Surface *src_surface)
 {
-	assert(src_surface->format->BitsPerPixel == 8);
+	assert(src_surface->format == SDL_PIXELFORMAT_INDEX8);
 
 	// Do software scaling
 	assert(scaler_function != NULL);
@@ -396,7 +429,9 @@ static void scale_and_flip(SDL_Surface *src_surface)
 	// Clear the window and blit the output texture to it
 	SDL_SetRenderDrawColor(main_window_renderer, 0, 0, 0, 255);
 	SDL_RenderClear(main_window_renderer);
-	SDL_RenderCopy(main_window_renderer, main_window_texture, NULL, &dst_rect);
+	SDL_FRect dst_frect;
+	SDL_RectToFRect(&dst_rect, &dst_frect);
+	SDL_RenderTexture(main_window_renderer, main_window_texture, NULL, &dst_frect);
 	SDL_RenderPresent(main_window_renderer);
 
 	// Save output rect to be used by mouse functions

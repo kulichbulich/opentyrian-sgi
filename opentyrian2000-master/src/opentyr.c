@@ -48,7 +48,7 @@
 #include "video_scale.h"
 #include "xmas.h"
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include <assert.h>
 #include <stdio.h>
@@ -61,7 +61,7 @@ const char *opentyrian_version = OPENTYRIAN_VERSION;
 
 static size_t getDisplayPickerItemsCount(void)
 {
-	return 1 + (size_t)SDL_GetNumVideoDisplays();
+	return 1 + (size_t)video_num_displays();
 }
 
 static const char *getDisplayPickerItem(size_t i, char *buffer, size_t bufferSize)
@@ -726,7 +726,7 @@ int main(int argc, char *argv[])
 	printf("This is free software, and you are welcome to redistribute it\n");
 	printf("under certain conditions.  See the file COPYING for details.\n\n");
 
-	if (SDL_Init(0))
+	if (!SDL_Init(0))
 	{
 		printf("Failed to initialize SDL: %s\n", SDL_GetError());
 		return -1;

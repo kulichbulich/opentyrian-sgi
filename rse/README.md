@@ -17,6 +17,9 @@ the port. The package has not been published.
 
 The archives and the built packages are not kept in git.
 
+The spec builds a tag that uses SDL2 (1.1 and before). It has not been adapted to
+SDL3 yet, which needs CMake instead of `configure` and a second source archive.
+
 ## Building
 
 ```sh

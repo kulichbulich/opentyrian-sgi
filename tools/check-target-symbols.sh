@@ -152,10 +152,10 @@ if [ $# -eq 0 ]; then
 		echo "the process at its first call:"
 		echo "  rld: Fatal Error: attempted access to unresolvable symbol"
 		echo
-		echo "Fix per source: SDL -> ac_cv_func_<name>=no in build-sdl2.sh;"
+		echo "Fix per source: SDL -> -DLIBC_HAS_<NAME>=0 in build-sdl3.sh;"
 		echo "game code -> a shim in compat/, as compat/sgi_libc.c does for round."
 		echo "Find the source with:"
-		echo "  nm build/obj/*.o | grep -B99 '<name>'   # and the same for libSDL2.a"
+		echo "  nm build/obj/*.o | grep -B99 '<name>'   # and the same for libSDL3.a"
 		exit 1
 	fi
 
@@ -226,8 +226,8 @@ if [ "$n_missing" -gt 0 ]; then
 	echo "  rld: Fatal Error: attempted access to unresolvable symbol in $(basename "$BINARY"): <name>"
 	echo "at the first call, however deep into the game that happens to be."
 	echo
-	echo "For anything SDL provides a fallback for, the fix is a"
-	echo "ac_cv_func_<name>=no line in build-sdl2.sh's configure environment --"
+	echo "For anything SDL provides a fallback for, the fix is"
+	echo "-DLIBC_HAS_<NAME>=0 on the cmake command line in build-sdl3.sh --"
 	echo "see the strlcpy/strlcat entry there. For game code, add a compat/ shim."
 	rc=1
 elif [ "$QUIET" -ne 1 ] && [ -z "$missing_libs" ]; then

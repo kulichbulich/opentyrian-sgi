@@ -1,5 +1,10 @@
 # Porting OpenTyrian2000 to SGI / IRIX 6.5 (MIPS N32)
 
+> **This describes the port up to release 1.1, which used SDL 2.0.14.** Since
+> 2026-12-30 it uses SDL3; `external/sdl2-irix`, `external/sdl2_net` and the
+> `build-sdl2*.sh` scripts are gone (they are in the tag `1.1`). What was found
+> out about IRIX still holds.
+
 This directory holds the recipe and build scaffolding for running **OpenTyrian2000**
 on an SGI Indy (IRIX 6.5) under the MAME emulator in this repository.
 

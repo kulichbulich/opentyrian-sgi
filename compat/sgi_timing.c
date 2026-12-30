@@ -49,7 +49,7 @@
  * This translation unit is compiled WITHOUT the -include of sgi_compat.h, so
  * setDelaySpeed is not a macro here and the name below is the real definition.
  */
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include "nortsong.h"
 

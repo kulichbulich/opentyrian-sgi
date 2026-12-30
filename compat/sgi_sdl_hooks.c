@@ -7,15 +7,14 @@
  *                                 game's single SDL_ShowWindow() call, at the
  *                                 end of init_video() once window + renderer +
  *                                 texture + scaler all exist.
- *   sgi_alloc_native_format()   - make the render texture use the window's own
- *   sgi_create_native_texture()   pixel format instead of hardcoded RGB888.
+ *   sgi_native_format_details() - make the render texture use the window's own
+ *   sgi_create_native_texture()   pixel format instead of hardcoded XRGB8888.
  *
  * This translation unit is deliberately compiled WITHOUT the -include of
  * sgi_compat.h (see the Makefile), so the SDL functions called here are the
  * real ones, not the macros.
  */
-#include "SDL.h"
-#include "SDL_syswm.h"
+#include <SDL3/SDL.h>
 
 #include <X11/Xlib.h>
 
@@ -61,12 +60,12 @@ static int mask_bits(Uint32 mask)
 }
 
 /* Displayable colour count for a pixel format: 2^(indexed ? bpp : R+G+B bits). */
-static double format_colors(Uint32 format)
+static double format_colors(SDL_PixelFormat format)
 {
 	int bpp;
 	Uint32 rmask, gmask, bmask, amask;
 
-	if (!SDL_PixelFormatEnumToMasks(format, &bpp, &rmask, &gmask, &bmask, &amask))
+	if (!SDL_GetMasksForPixelFormat(format, &bpp, &rmask, &gmask, &bmask, &amask))
 		return 0.0;
 
 	const int bits = SDL_ISPIXELFORMAT_INDEXED(format)
@@ -82,9 +81,9 @@ static double format_colors(Uint32 format)
 	return colors;
 }
 
-void sgi_show_window_verbose(SDL_Window *window)
+bool sgi_show_window_verbose(SDL_Window *window)
 {
-	const int display = SDL_GetWindowDisplayIndex(window);
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
 
 	/* Bind the hardware zoom path before anything is reported, so the verdict
 	   below names the rung actually in use. This is the right moment for it:
@@ -96,22 +95,22 @@ void sgi_show_window_verbose(SDL_Window *window)
 	   this is a macro expanding to a constant, does not warn. */
 	(void)sgi_glzoom_bind(window);
 
-	SDL_DisplayMode mode;
-	if (display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0)
+	const SDL_DisplayMode *const mode = SDL_GetCurrentDisplayMode(display);
+	if (mode != NULL)
 	{
-		sgi_report("video: display %d: %dx%d @ %d Hz, %s, %.0f colors\n",
-		        display, mode.w, mode.h, mode.refresh_rate,
-		        SDL_GetPixelFormatName(mode.format), format_colors(mode.format));
+		sgi_report("video: display %d: %dx%d @ %.0f Hz, %s, %.0f colors\n",
+		        (int)display, mode->w, mode->h, mode->refresh_rate,
+		        SDL_GetPixelFormatName(mode->format), format_colors(mode->format));
 	}
 	else
 	{
 		sgi_report("video: display mode unavailable: %s\n", SDL_GetError());
 	}
 
-	const Uint32 wformat = SDL_GetWindowPixelFormat(window);
+	const SDL_PixelFormat wformat = SDL_GetWindowPixelFormat(window);
 	int wbpp;
 	Uint32 rmask = 0, gmask = 0, bmask = 0, amask = 0;
-	SDL_PixelFormatEnumToMasks(wformat, &wbpp, &rmask, &gmask, &bmask, &amask);
+	SDL_GetMasksForPixelFormat(wformat, &wbpp, &rmask, &gmask, &bmask, &amask);
 
 	int ww = 0, wh = 0;
 	SDL_GetWindowSize(window, &ww, &wh);
@@ -127,15 +126,15 @@ void sgi_show_window_verbose(SDL_Window *window)
 	   main_window_tex_format). Printed separately because they come from
 	   different places in SDL and can disagree -- see native_texture_format(). */
 	SDL_Surface *const target = SDL_GetWindowSurface(window);
-	if (target != NULL && target->format != NULL)
+	if (target != NULL)
 	{
 		const char *verdict;
 
 		/* In direct mode the texture is never drawn from: the scaler writes
-		   straight into the window surface and SDL_RenderCopy is a no-op.
+		   straight into the window surface and SDL_RenderTexture is a no-op.
 		   Reporting the formats as a MISMATCH would be alarming and wrong --
 		   there is nothing left to convert. The texture still exists only so
-		   the scaler can read its dimensions via SDL_QueryTexture.
+		   the scaler can read its dimensions.
 
 		   Worth distinguishing the two on the line, because which one you get
 		   is decided by the X server and is the single biggest thing to check
@@ -143,17 +142,17 @@ void sgi_show_window_verbose(SDL_Window *window)
 		if (sgi_glzoom_active())
 			verdict = "gl-zoom, hardware replication, texture unused";
 		else if (sgi_palette_direct_active())
-			verdict = "direct 8-bit, texture unused, no RenderCopy";
+			verdict = "direct 8-bit, texture unused, no RenderTexture";
 		else if (sgi_direct_surface_active())
-			verdict = "direct 32-bit, texture unused, no RenderCopy";
+			verdict = "direct 32-bit, texture unused, no RenderTexture";
 		else
 			verdict = (main_window_tex_format != NULL
-			           && main_window_tex_format->format == target->format->format)
+			           && main_window_tex_format->format == target->format)
 			              ? "match, present is a row copy"
 			              : "MISMATCH, SDL converts every pixel";
 
 		sgi_report("video: window surface %s, texture %s -- %s\n",
-		        SDL_GetPixelFormatName(target->format->format),
+		        SDL_GetPixelFormatName(target->format),
 		        main_window_tex_format != NULL
 		            ? SDL_GetPixelFormatName(main_window_tex_format->format)
 		            : "?",
@@ -163,18 +162,11 @@ void sgi_show_window_verbose(SDL_Window *window)
 	SDL_Renderer *renderer = SDL_GetRenderer(window);
 	if (renderer != NULL)
 	{
-		SDL_RendererInfo info;
 		int ow = 0, oh = 0;
-		SDL_GetRendererOutputSize(renderer, &ow, &oh);
+		SDL_GetRenderOutputSize(renderer, &ow, &oh);
 
-		if (SDL_GetRendererInfo(renderer, &info) == 0)
-		{
-			sgi_report("video: renderer '%s'%s%s, output %dx%d\n",
-			        info.name,
-			        (info.flags & SDL_RENDERER_ACCELERATED) ? ", accelerated" : ", software",
-			        (info.flags & SDL_RENDERER_PRESENTVSYNC) ? ", vsync" : "",
-			        ow, oh);
-		}
+		sgi_report("video: renderer '%s', output %dx%d\n",
+		        SDL_GetRendererName(renderer), ow, oh);
 	}
 
 	sgi_report("video: %dx%d -> scaler '%s' (%dx%d), scaling mode '%s', %s\n",
@@ -183,12 +175,12 @@ void sgi_show_window_verbose(SDL_Window *window)
 	        scaling_mode_names[scaling_mode],
 	        fullscreen_display == -1 ? "windowed" : "fullscreen");
 
-	SDL_ShowWindow(window);
+	return SDL_ShowWindow(window);
 }
 
 /*
- * video.c's init_texture() hardcodes SDL_PIXELFORMAT_RGB888 (`int bpp = 32; //
- * TODOSDL2`). IRIX's 24-bit X visual is BGR888, so every SDL_RenderCopy() had to
+ * video.c's init_texture() hardcodes SDL_PIXELFORMAT_XRGB8888 (`int bpp = 32; //
+ * TODOSDL2`). IRIX's 24-bit X visual is XBGR8888, so every SDL_RenderTexture() had to
  * swap channels per pixel on the way to the window surface instead of copying
  * rows. Handing both init_texture() calls the window's own format removes that:
  * SDL then blits same-format to same-format.
@@ -203,9 +195,9 @@ void sgi_show_window_verbose(SDL_Window *window)
  *
  * Falls back to the game's choice unless the window really is 32 bpp -- video.c
  * only knows how to drive 32- and 16-bit scalers, and picks between them from
- * main_window_tex_format->BitsPerPixel.
+ * main_window_tex_format->bits_per_pixel.
  */
-static Uint32 native_texture_format(Uint32 fallback)
+static SDL_PixelFormat native_texture_format(SDL_PixelFormat fallback)
 {
 	if (main_window == NULL)
 		return fallback;
@@ -223,19 +215,19 @@ static Uint32 native_texture_format(Uint32 fallback)
 	   goes first and the software renderer is built on SDL_GetWindowSurface(). */
 	SDL_Surface *const target = SDL_GetWindowSurface(main_window);
 
-	if (target == NULL || target->format == NULL)
+	if (target == NULL)
 		return fallback;
 
-	const Uint32 format = target->format->format;
+	const SDL_PixelFormat format = target->format;
 
 	/* Test bytes, not bits. SDL_BITSPERPIXEL() reads the "bits" field of the
 	   format enum, which for the packed formats without an alpha channel is 24 --
-	   SDL_BITSPERPIXEL(SDL_PIXELFORMAT_BGR888) == 24 even though
-	   SDL_AllocFormat(SDL_PIXELFORMAT_BGR888)->BitsPerPixel == 32. Checking bits
+	   SDL_BITSPERPIXEL(SDL_PIXELFORMAT_XBGR8888) == 24 even though
+	   SDL_GetPixelFormatDetails(SDL_PIXELFORMAT_XBGR8888)->bits_per_pixel == 32. Checking bits
 	   here silently rejected the window's own format and fell back to the game's
-	   hardcoded RGB888, i.e. exactly the mismatch this is supposed to avoid. The
+	   hardcoded XRGB8888, i.e. exactly the mismatch this is supposed to avoid. The
 	   game needs a 32-bit container either way: init_scaler() picks scaler32 from
-	   main_window_tex_format->BitsPerPixel (the struct field, which is 32) and
+	   main_window_tex_format->bits_per_pixel (the struct field, which is 32) and
 	   nn_32 writes Uint32 per pixel. */
 	if (format == SDL_PIXELFORMAT_UNKNOWN || SDL_BYTESPERPIXEL(format) != 4)
 		return fallback;
@@ -243,17 +235,17 @@ static Uint32 native_texture_format(Uint32 fallback)
 	return format;
 }
 
-SDL_PixelFormat *sgi_alloc_native_format(Uint32 format)
+const SDL_PixelFormatDetails *sgi_native_format_details(SDL_PixelFormat format)
 {
 	/* init_texture()'s first SDL call, and so the last moment before the window
 	   surface is looked at: a mode change replaces that surface. */
 	sgi_modeswitch_scaler_changed(main_window);
 
-	return SDL_AllocFormat(native_texture_format(format));
+	return SDL_GetPixelFormatDetails(native_texture_format(format));
 }
 
-SDL_Texture *sgi_create_native_texture(SDL_Renderer *renderer, Uint32 format,
-                                       int access, int w, int h)
+SDL_Texture *sgi_create_native_texture(SDL_Renderer *renderer, SDL_PixelFormat format,
+                                       SDL_TextureAccess access, int w, int h)
 {
 	return SDL_CreateTexture(renderer, native_texture_format(format), access, w, h);
 }
@@ -293,11 +285,11 @@ static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
 
 	SDL_Surface *const target = SDL_GetWindowSurface(main_window);
 
-	if (target == NULL || target->format == NULL)
+	if (target == NULL)
 		return NULL;
 
 	/* The surface has to already hold what the scaler produces, or bypassing
-	   SDL_RenderCopy would skip a conversion rather than just a copy.
+	   SDL_RenderTexture would skip a conversion rather than just a copy.
 
 	   INDEX8 is the indexed display: the scaler writes palette indices, and the
 	   texture (which native_texture_format() kept at 32 bpp, INDEX8 being
@@ -305,15 +297,15 @@ static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
 
 	   Otherwise the surface must match the texture format exactly. On a 24-bit
 	   desktop native_texture_format() has already set that to the window's own
-	   format, so this normally holds -- and when it does, SDL_RenderCopy was
+	   format, so this normally holds -- and when it does, SDL_RenderTexture was
 	   doing nothing but moving a megabyte from one buffer to another. */
-	if (target->format->format != SDL_PIXELFORMAT_INDEX8 &&
+	if (target->format != SDL_PIXELFORMAT_INDEX8 &&
 	    (main_window_tex_format == NULL ||
-	     main_window_tex_format->format != target->format->format))
+	     main_window_tex_format->format != target->format))
 		return NULL;
 
 	/* The window has to be at least the picture, because writing the surface
-	   ignores the dst_rect SDL_RenderCopy would have honoured -- and the only
+	   ignores the dst_rect SDL_RenderTexture would have honoured -- and the only
 	   dst_rect this can reproduce is SCALE_CENTER's, which is the picture at
 	   its own size, centred. A smaller window means SDL would have clipped;
 	   any other scaling mode means it would have stretched. Both fall back.
@@ -329,7 +321,7 @@ static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
 		return NULL;
 
 	/* The same arithmetic calc_dst_render_rect() does for SCALE_CENTER, so the
-	   picture lands where SDL_RenderCopy would have put it. */
+	   picture lands where SDL_RenderTexture would have put it. */
 	if (out_x != NULL)
 		*out_x = (window_w - (int)scalers[scaler].width) / 2;
 	if (out_y != NULL)
@@ -339,22 +331,22 @@ static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
 #endif
 }
 
-SDL_bool sgi_direct_surface_active(void)
+bool sgi_direct_surface_active(void)
 {
-	return direct_surface_target(NULL, NULL) != NULL ? SDL_TRUE : SDL_FALSE;
+	return direct_surface_target(NULL, NULL) != NULL;
 }
 
-SDL_bool sgi_palette_direct_active(void)
+bool sgi_palette_direct_active(void)
 {
 	SDL_Surface *const target = direct_surface_target(NULL, NULL);
 
 	return (target != NULL &&
-	        target->format->format == SDL_PIXELFORMAT_INDEX8)
-	           ? SDL_TRUE : SDL_FALSE;
+	        target->format == SDL_PIXELFORMAT_INDEX8)
+	          ;
 }
 
-int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
-                     void **pixels, int *pitch)
+bool sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
+                      void **pixels, int *pitch)
 {
 	int x0 = 0, y0 = 0;
 	SDL_Surface *const target = direct_surface_target(&x0, &y0);
@@ -367,9 +359,9 @@ int sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
 		   walks rows by that same pitch, so it stays inside its rectangle. */
 		*pixels = (Uint8 *)target->pixels
 		        + (size_t)y0 * (size_t)target->pitch
-		        + (size_t)x0 * target->format->BytesPerPixel;
+		        + (size_t)x0 * SDL_BYTESPERPIXEL(target->format);
 		*pitch = target->pitch;
-		return 0;
+		return true;
 	}
 
 	return SDL_LockTexture(texture, rect, pixels, pitch);
@@ -388,7 +380,7 @@ void sgi_unlock_texture(SDL_Texture *texture)
  * Mirror the game's palette into the window surface's SDL_Palette.
  *
  * palette.c is left completely untouched. It maintains rgb_palette[] as packed
- * pixels in main_window_tex_format, which in this mode is RGB888 -- the INDEX8
+ * pixels in main_window_tex_format, which in this mode is XRGB8888 -- the INDEX8
  * window surface is not a valid texture format, so native_texture_format()
  * rejects it and falls back, and that fallback is exactly what makes
  * rgb_palette[] carry recoverable true-colour values here.
@@ -402,33 +394,33 @@ void sgi_unlock_texture(SDL_Texture *texture)
 static void sync_surface_palette(SDL_Surface *target)
 {
 	static Uint32 cached[256];
-	static SDL_bool cached_valid = SDL_FALSE;
+	static bool cached_valid = false;
 
 	if (cached_valid && SDL_memcmp(cached, rgb_palette, sizeof(cached)) == 0)
 		return;
 
 	SDL_memcpy(cached, rgb_palette, sizeof(cached));
-	cached_valid = SDL_TRUE;
+	cached_valid = true;
 
 	SDL_Color colors[256];
 
 	for (int i = 0; i < 256; ++i)
 	{
-		SDL_GetRGB(rgb_palette[i], main_window_tex_format,
+		SDL_GetRGB(rgb_palette[i], main_window_tex_format, NULL,
 		           &colors[i].r, &colors[i].g, &colors[i].b);
 		colors[i].a = SDL_ALPHA_OPAQUE;
 	}
 
-	SDL_SetPaletteColors(target->format->palette, colors, 0, 256);
+	SDL_SetPaletteColors(SDL_GetSurfacePalette(target), colors, 0, 256);
 }
 
-int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
-                    const SDL_Rect *srcrect, const SDL_Rect *dstrect)
+bool sgi_render_texture(SDL_Renderer *renderer, SDL_Texture *texture,
+                        const SDL_FRect *srcrect, const SDL_FRect *dstrect)
 {
 	/* In gl-zoom mode nothing was written into a texture or a surface at all --
 	   the staging buffer goes to the hardware in sgi_render_present(). */
 	if (sgi_glzoom_active())
-		return 0;
+		return true;
 
 	SDL_Surface *const target = direct_surface_target(NULL, NULL);
 
@@ -438,14 +430,14 @@ int sgi_render_copy(SDL_Renderer *renderer, SDL_Texture *texture,
 		   whole story and this call simply disappears; only an indexed surface
 		   has colours left to catch up, and this is the last point before the
 		   present. */
-		if (target->format->format == SDL_PIXELFORMAT_INDEX8 &&
-		    target->format->palette != NULL && main_window_tex_format != NULL)
+		if (target->format == SDL_PIXELFORMAT_INDEX8 &&
+		    SDL_GetSurfacePalette(target) != NULL && main_window_tex_format != NULL)
 			sync_surface_palette(target);
 
-		return 0;
+		return true;
 	}
 
-	return SDL_RenderCopy(renderer, texture, srcrect, dstrect);
+	return SDL_RenderTexture(renderer, texture, srcrect, dstrect);
 }
 
 
@@ -496,16 +488,16 @@ static void repaint_borders(SDL_Surface *target, int x0, int y0)
 	   was there. Index 0 is the game's own black -- JE_clr256() clears the
 	   screen with it -- so it is right whether or not the palette has caught up.
 	   At 32 bpp the question does not arise and MapRGB is exact. */
-	const Uint32 black = (target->format->format == SDL_PIXELFORMAT_INDEX8)
-	                   ? 0u : SDL_MapRGB(target->format, 0, 0, 0);
+	const Uint32 black = (target->format == SDL_PIXELFORMAT_INDEX8)
+	                   ? 0u : SDL_MapSurfaceRGB(target, 0, 0, 0);
 
-	SDL_FillRects(target, borders, 4, black);
+	SDL_FillSurfaceRects(target, borders, 4, black);
 }
 
 /*
  * Skip the per-frame full-window clear when the picture covers every pixel.
  *
- * scale_and_flip() does SDL_RenderClear() and then SDL_RenderCopy() into
+ * scale_and_flip() does SDL_RenderClear() and then SDL_RenderTexture() into
  * dst_rect. In SCALE_CENTER mode dst_rect is exactly the texture size, so when
  * the window is that size too the clear fills the whole window with black
  * microseconds before the copy overwrites all of it -- one wasted
@@ -518,15 +510,15 @@ static void repaint_borders(SDL_Surface *target, int x0, int y0)
  * has drawn anything, and skipping that would flash an uninitialised
  * framebuffer.
  */
-int sgi_render_clear(SDL_Renderer *renderer)
+bool sgi_render_clear(SDL_Renderer *renderer)
 {
-	static SDL_bool initial_clear_done = SDL_FALSE;
+	static bool initial_clear_done = false;
 
 	/* gl-zoom does not present through the window surface at all, so clearing
 	   it would cost a full-window fill that nothing ever reads. Its own borders
 	   are painted on the framebuffer by compat/sgi_glzoom.c. */
 	if (sgi_glzoom_active())
-		return 0;
+		return true;
 
 	if (initial_clear_done)
 	{
@@ -536,13 +528,13 @@ int sgi_render_clear(SDL_Renderer *renderer)
 		if (target != NULL)
 		{
 			repaint_borders(target, x0, y0);
-			return 0;
+			return true;
 		}
 	}
 
-	initial_clear_done = SDL_TRUE;
+	initial_clear_done = true;
 
-	/* Whatever this clear is about to draw -- and whatever SDL_RenderCopy draws
+	/* Whatever this clear is about to draw -- and whatever SDL_RenderTexture draws
 	   after it -- covers the whole window, so the borders remembered above are
 	   no longer what is on screen. Forget them, or coming back to a geometry
 	   that was letterboxed once before would keep a stretched frame in its
@@ -550,6 +542,17 @@ int sgi_render_clear(SDL_Renderer *renderer)
 	last_win_w = last_win_h = last_pic_w = last_pic_h = -1;
 
 	return SDL_RenderClear(renderer);
+}
+
+/* The X display and window behind an SDL window; false on any other driver. */
+bool sgi_x11_window(SDL_Window *window, Display **display, Window *xwindow)
+{
+	const SDL_PropertiesID props = SDL_GetWindowProperties(window);
+
+	*display = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
+	*xwindow = (Window)SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, None);
+
+	return *display != NULL && *xwindow != None;
 }
 
 /*
@@ -578,10 +581,10 @@ static void report_geometry(void)
 
 	SDL_GetWindowSize(main_window, &win_w, &win_h);
 
-	const SDL_bool changed =
+	const bool changed =
 		(win_w != last_w || win_h != last_h || (int)scaler != last_scaler ||
 		 (int)scaling_mode != last_mode || fullscreen_display != last_fullscreen)
-		    ? SDL_TRUE : SDL_FALSE;
+		   ;
 
 	/*
 	 * Keep asking for a second after anything changes, not just once.
@@ -612,15 +615,15 @@ static void report_geometry(void)
 	/* What the X server says, which is what actually gets drawn into. */
 	int drawable_w = -1, drawable_h = -1, drawable_x = 0, drawable_y = 0;
 	const char *mapped = "?";
-	SDL_bool off_screen = SDL_FALSE;
-	SDL_SysWMinfo wm;
+	bool off_screen = false;
+	Display *display;
+	Window xwindow;
 
-	SDL_VERSION(&wm.version);
-	if (SDL_GetWindowWMInfo(main_window, &wm) && wm.subsystem == SDL_SYSWM_X11)
+	if (sgi_x11_window(main_window, &display, &xwindow))
 	{
 		XWindowAttributes attr;
 
-		if (XGetWindowAttributes(wm.info.x11.display, wm.info.x11.window, &attr))
+		if (XGetWindowAttributes(display, xwindow, &attr))
 		{
 			drawable_w = attr.width;
 			drawable_h = attr.height;
@@ -629,7 +632,7 @@ static void report_geometry(void)
 			mapped = (attr.map_state == IsViewable) ? "viewable"
 			       : (attr.map_state == IsUnviewable) ? "UNVIEWABLE"
 			                                          : "UNMAPPED";
-			off_screen = (attr.map_state != IsViewable) ? SDL_TRUE : SDL_FALSE;
+			off_screen = (attr.map_state != IsViewable);
 		}
 	}
 
@@ -642,7 +645,7 @@ static void report_geometry(void)
 		path = sgi_palette_direct_active() ? "direct 8-bit" : "direct 32-bit";
 	else
 	{
-		path = "texture + RenderCopy";
+		path = "texture + RenderTexture";
 		x0 = (win_w - pic_w) / 2;
 		y0 = (win_h - pic_h) / 2;
 	}
@@ -672,8 +675,10 @@ static void report_geometry(void)
  * overlay: drawing into the game's 8-bit surface would itself cost frame time
  * and skew what is being measured.
  */
-void sgi_render_present(SDL_Renderer *renderer)
+bool sgi_render_present(SDL_Renderer *renderer)
 {
+	bool presented = true;
+
 	report_geometry();
 
 	/* gl-zoom does its own present: the picture never entered SDL's texture or
@@ -691,18 +696,18 @@ void sgi_render_present(SDL_Renderer *renderer)
 		   predicate keeps that from being a function with side effects, and
 		   this is the one place per frame that sees the transition. */
 		sgi_glzoom_release();
-		SDL_RenderPresent(renderer);
+		presented = SDL_RenderPresent(renderer);
 	}
 
 #ifndef SGI_FPS_COUNTER
 	/* Built without the counter; the wrapper still exists because gl-zoom
 	   needs somewhere to present from. */
-	(void)0;
+	return presented;
 }
 #else
 	/* Compiled in, but silent unless asked for on the command line. */
 	if (!sgi_fps_enabled())
-		return;
+		return presented;
 
 	static Uint32 first_ticks = 0;
 	static Uint32 interval_ticks = 0;
@@ -717,13 +722,13 @@ void sgi_render_present(SDL_Renderer *renderer)
 	if (first_ticks == 0)
 	{
 		first_ticks = interval_ticks = now;
-		return;
+		return presented;
 	}
 
 	const Uint32 elapsed = now - interval_ticks;
 
 	if (elapsed < (Uint32)SGI_FPS_COUNTER)
-		return;
+		return presented;
 
 	const Uint32 total_elapsed = now - first_ticks;
 
@@ -734,6 +739,7 @@ void sgi_render_present(SDL_Renderer *renderer)
 
 	interval_ticks = now;
 	interval_frames = 0;
+	return presented;
 }
 #endif /* SGI_FPS_COUNTER */
 
@@ -744,44 +750,49 @@ void sgi_render_present(SDL_Renderer *renderer)
  * of those samples in the audio callback, which is more than the emulated Indy
  * can do in real time -- see the SGI_AUDIO_RATE comment in compat/sgi_compat.h
  * for the profile that showed it. SGI_AUDIO_RATE (0 = leave alone) replaces the
- * request; SDL_AUDIO_ALLOW_FREQUENCY_CHANGE is then cleared so the driver cannot
- * hand a higher rate straight back, which would put us right back where we
- * started. If the hardware insists on another rate SDL inserts its own
- * resampling stream, which is far cheaper than FM synthesis at 4x the rate.
+ * request, and the game then synthesises at that rate whatever the device does:
+ * if the hardware insists on another one, SDL's audio stream resamples, which is
+ * far cheaper than FM synthesis at 4x the rate.
  *
- * `samples` is left alone on purpose: at a lower rate the same buffer covers
- * proportionally more time, so the audio thread wakes up less often and has more
- * slack to stay ahead.
+ * The size of the device's buffer in samples is left alone on purpose: at a lower
+ * rate the same buffer covers proportionally more time, so the audio thread wakes
+ * up less often and has more slack to stay ahead.
  */
-Uint32 sgi_open_audio_device(const char *device, int iscapture,
-                             const SDL_AudioSpec *desired, SDL_AudioSpec *obtained,
-                             int allowed_changes)
+SDL_AudioStream *sgi_open_audio_device_stream(SDL_AudioDeviceID device,
+                                              const SDL_AudioSpec *spec,
+                                              SDL_AudioStreamCallback callback,
+                                              void *userdata)
 {
-	SDL_AudioSpec ask = *desired;
+	SDL_AudioSpec ask = *spec;
 
-	if (SGI_AUDIO_RATE > 0 && !iscapture && ask.freq != SGI_AUDIO_RATE)
+	if (SGI_AUDIO_RATE > 0 && ask.freq != SGI_AUDIO_RATE)
 	{
 		sgi_report("audio: capping requested rate %d -> %d Hz"
 		                " (OPL synthesis cost, see compat/sgi_compat.h)\n",
 		        ask.freq, (int)SGI_AUDIO_RATE);
 
 		ask.freq = SGI_AUDIO_RATE;
-		allowed_changes &= ~SDL_AUDIO_ALLOW_FREQUENCY_CHANGE;
 	}
 
-	const SDL_AudioDeviceID id =
-		SDL_OpenAudioDevice(device, iscapture, &ask, obtained, allowed_changes);
+	SDL_AudioStream *const stream =
+		SDL_OpenAudioDeviceStream(device, &ask, callback, userdata);
 
-	if (id == 0)
-		return id;
+	if (stream == NULL)
+		return NULL;
 
-	sgi_report("audio: driver '%s', asked %d Hz / %d samples,"
-	                " got %d Hz / %d samples / %d ch, %d-bit%s\n",
-	        SDL_GetCurrentAudioDriver() != NULL ? SDL_GetCurrentAudioDriver() : "?",
-	        ask.freq, ask.samples,
-	        obtained->freq, obtained->samples, obtained->channels,
-	        (int)SDL_AUDIO_BITSIZE(obtained->format),
-	        obtained->freq != ask.freq ? " (SDL resamples)" : "");
+	SDL_AudioSpec got;
+	int frames = 0;
 
-	return id;
+	if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(stream), &got, &frames))
+	{
+		sgi_report("audio: driver '%s', asked %d Hz,"
+		                " got %d Hz / %d samples / %d ch, %d-bit%s\n",
+		        SDL_GetCurrentAudioDriver() != NULL ? SDL_GetCurrentAudioDriver() : "?",
+		        ask.freq,
+		        got.freq, frames, got.channels,
+		        (int)SDL_AUDIO_BITSIZE(got.format),
+		        got.freq != ask.freq ? " (SDL resamples)" : "");
+	}
+
+	return stream;
 }

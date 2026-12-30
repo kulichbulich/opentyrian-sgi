@@ -6,7 +6,7 @@ Each dump line looks like
     0x0000000010016480 <main+0x0>: 0x27bdffd0 addiu sp,sp,-48
 
 so the profile is a histogram of the first field. Addresses are attributed via
-the game binary's symbol table (nm), which covers the statically linked SDL2 as
+the game binary's symbol table (nm), which covers the statically linked SDL as
 well -- SDL is inside the game's .text here, and its objects carry no DWARF, so
 symbols beat addr2line for it. Anything outside the binary's text is bucketed by
 address range: kseg0/kseg1 is the IRIX kernel, everything else is a shared
@@ -115,7 +115,7 @@ def main():
                 if pc >= 0xFFFFFFFF80000000:
                     per_bucket["IRIX kernel"] += 1
                 elif lo <= pc < hi:
-                    per_bucket["game + static SDL2"] += 1
+                    per_bucket["game + static SDL"] += 1
                     per_symbol[resolve(addrs, names, pc)] += 1
                 else:
                     per_bucket["shared libs / other process"] += 1
@@ -128,7 +128,7 @@ def main():
     for name, n in per_bucket.most_common():
         print(f"  {100.0 * n / total:6.2f}%  {n:>10}  {name}")
 
-    game = per_bucket["game + static SDL2"]
+    game = per_bucket["game + static SDL"]
     if game:
         print(f"\nInside the game binary (top {topn} of {len(per_symbol)} symbols,")
         print(f"percentages of the {100.0 * game / total:.2f}% that is game code):")

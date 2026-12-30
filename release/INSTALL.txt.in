@@ -1,7 +1,7 @@
 OpenTyrian2000 for SGI Indy / IRIX 6.5
 ======================================
 
-Version @VERSION@ (commit @COMMIT_DATE@, SDL2 submodule @SDL_REVISION@)
+Version @VERSION@ (commit @COMMIT_DATE@, SDL3 submodule @SDL_REVISION@)
 
 A port of OpenTyrian2000 -- an open-source recreation of the DOS shooter
 Tyrian 2000 -- to IRIX 6.5 on MIPS, N32 ABI, big-endian.
@@ -143,7 +143,7 @@ Licence
 -------
 
 OpenTyrian2000 is distributed under the GNU General Public License version 2;
-see COPYING. SDL2 and SDL_net are under the zlib licence.
+see COPYING. SDL and SDL_net are under the zlib licence.
 
 The Tyrian 2000 data files are distributed as freeware by permission of the
 original author, and are included here on that basis. This archive contains no

@@ -85,15 +85,12 @@ static inline char *sgi_compat_getenv(const char *name)
  * out of the vendored sources; the implementation lives in
  * compat/sgi_sdl_hooks.c, which prints and then calls the real SDL_ShowWindow.
  *
- * SDL_Window is an opaque `typedef struct SDL_Window SDL_Window`, so declaring
- * the hook with `struct SDL_Window *` is type-compatible without needing SDL's
- * headers here -- which matters, because this file is force-included *before*
- * each translation unit's own #includes. Build with VIDEO_INFO=0 to drop it.
+ * None of the SDL hooks in this file is declared here. This file is force-included
+ * before SDL's headers, so each macro also rewrites the prototype in those
+ * headers, and that is the hook's declaration. A hook whose parameters do not
+ * match SDL's therefore does not compile. Build with VIDEO_INFO=0 to drop it.
  */
 #ifdef SGI_VIDEO_INFO
-
-struct SDL_Window;
-extern void sgi_show_window_verbose(struct SDL_Window *window);
 
 #define SDL_ShowWindow(window) sgi_show_window_verbose(window)
 
@@ -103,10 +100,7 @@ extern void sgi_show_window_verbose(struct SDL_Window *window);
  * --modeswitch: fullscreen in a lower video mode. Forwards untouched unless the
  * option was given. See compat/sgi_modeswitch.c.
  */
-struct SDL_Window;
-extern int sgi_set_window_fullscreen(struct SDL_Window *window, unsigned int flags);
-
-#define SDL_SetWindowFullscreen(window, flags) sgi_set_window_fullscreen(window, flags)
+#define SDL_SetWindowFullscreen(window, fullscreen) sgi_set_window_fullscreen(window, fullscreen)
 
 /*
  * Hardware zoom probe, which has to run before SDL initialises video.
@@ -140,8 +134,6 @@ extern int sgi_set_window_fullscreen(struct SDL_Window *window, unsigned int fla
  */
 #ifdef SGI_GL_ZOOM
 
-extern int sgi_init_subsystem_probed(unsigned int flags);
-
 #define SDL_InitSubSystem(flags) sgi_init_subsystem_probed(flags)
 
 #endif /* SGI_GL_ZOOM */
@@ -167,36 +159,22 @@ extern int sgi_init_subsystem_probed(unsigned int flags);
  */
 #ifdef SGI_VERSION_BANNER
 
-extern int sgi_sdl_init_verbose(unsigned int flags);
-
 #define SDL_Init(flags) sgi_sdl_init_verbose(flags)
 
 #endif /* SGI_VERSION_BANNER */
 
 /*
- * Render texture in the window's own pixel format instead of hardcoded RGB888.
+ * Render texture in the window's own pixel format instead of hardcoded XRGB8888.
  *
- * IRIX's 24-bit visual is BGR888, so the hardcoded format in video.c's
- * init_texture() costs a per-pixel channel swap in every SDL_RenderCopy(). Both
+ * IRIX's 24-bit visual is XBGR8888, so the hardcoded format in video.c's
+ * init_texture() costs a per-pixel channel swap in every SDL_RenderTexture(). Both
  * of that function's format-dependent calls are rewritten here; see
  * compat/sgi_sdl_hooks.c for why this is colour-safe. Build with
  * NATIVE_TEX_FORMAT=0 to go back to the stock behaviour.
- *
- * `unsigned int` matches SDL's Uint32 on this target (inttypes.h: uint32_t is
- * unsigned int), so these declarations stay compatible with SDL's own.
  */
 #ifdef SGI_NATIVE_TEX_FORMAT
 
-struct SDL_PixelFormat;
-struct SDL_Renderer;
-struct SDL_Texture;
-
-extern struct SDL_PixelFormat *sgi_alloc_native_format(unsigned int format);
-extern struct SDL_Texture *sgi_create_native_texture(struct SDL_Renderer *renderer,
-                                                     unsigned int format,
-                                                     int access, int w, int h);
-
-#define SDL_AllocFormat(format) sgi_alloc_native_format(format)
+#define SDL_GetPixelFormatDetails(format) sgi_native_format_details(format)
 #define SDL_CreateTexture(renderer, format, access, w, h) \
 	sgi_create_native_texture(renderer, format, access, w, h)
 
@@ -214,7 +192,7 @@ extern struct SDL_Texture *sgi_create_native_texture(struct SDL_Renderer *render
  * to the SDL function it shadows and the stock 32-bit path runs unchanged.
  *
  * On an indexed display the stock path is doubly wasteful: it expands the game's
- * 8-bit surface into a 32-bit texture, and then SDL_RenderCopy() copies that
+ * 8-bit surface into a 32-bit texture, and then SDL_RenderTexture() copies that
  * texture into the window surface, so every pixel is written to memory twice at
  * four times the width it needs. Per frame at 2x that is ~6.1 MB of traffic
  * where ~0.83 MB would do; at 4x, ~20 MB against ~3 MB. A real Indy's memory bus
@@ -222,46 +200,30 @@ extern struct SDL_Texture *sgi_create_native_texture(struct SDL_Renderer *render
  *
  * So on an indexed display SDL_LockTexture() hands the scaler the *window
  * surface's* pixels, the scaler writes palette indices (one byte each) into
- * them, and SDL_RenderCopy() becomes a no-op because the pixels are already
+ * them, and SDL_RenderTexture() becomes a no-op because the pixels are already
  * where they need to be. SDL_RenderPresent() needs no hook: the software
  * renderer's RenderPresent is SDL_UpdateWindowSurface() already.
  *
- * Colours come from the X colormap, which Library/sdl2-irix pushes from the
- * window surface's SDL_Palette whenever its version changes. palette.c stays
+ * Colours come from the X colormap, which SDL pushes from the window
+ * surface's SDL_Palette whenever its colours change. palette.c stays
  * untouched: native_texture_format() rejects the INDEX8 surface as a texture
- * format and falls back to RGB888, so rgb_palette[] keeps holding true packed
- * RGB, which sgi_render_copy() unpacks into that SDL_Palette.
+ * format and falls back to XRGB8888, so rgb_palette[] keeps holding true packed
+ * RGB, which sgi_render_texture() unpacks into that SDL_Palette.
  */
-struct SDL_Texture;
-struct SDL_Rect;
-struct SDL_Renderer;
-
-extern int sgi_lock_texture(struct SDL_Texture *texture,
-                            const struct SDL_Rect *rect,
-                            void **pixels, int *pitch);
-extern void sgi_unlock_texture(struct SDL_Texture *texture);
-extern int sgi_render_copy(struct SDL_Renderer *renderer,
-                           struct SDL_Texture *texture,
-                           const struct SDL_Rect *srcrect,
-                           const struct SDL_Rect *dstrect);
-
 #define SDL_LockTexture(texture, rect, pixels, pitch) \
 	sgi_lock_texture(texture, rect, pixels, pitch)
 #define SDL_UnlockTexture(texture) sgi_unlock_texture(texture)
-#define SDL_RenderCopy(renderer, texture, srcrect, dstrect) \
-	sgi_render_copy(renderer, texture, srcrect, dstrect)
+#define SDL_RenderTexture(renderer, texture, srcrect, dstrect) \
+	sgi_render_texture(renderer, texture, srcrect, dstrect)
 
 /*
  * Drop the redundant full-window clear in scale_and_flip().
  *
  * See compat/sgi_sdl_hooks.c: when the picture covers the whole window the
- * SDL_RenderClear() right before SDL_RenderCopy() is pure waste. Build with
+ * SDL_RenderClear() right before SDL_RenderTexture() is pure waste. Build with
  * SKIP_REDUNDANT_CLEAR=0 to keep clearing unconditionally like upstream.
  */
 #ifdef SGI_SKIP_REDUNDANT_CLEAR
-
-struct SDL_Renderer;
-extern int sgi_render_clear(struct SDL_Renderer *renderer);
 
 #define SDL_RenderClear(renderer) sgi_render_clear(renderer)
 
@@ -280,9 +242,6 @@ extern int sgi_render_clear(struct SDL_Renderer *renderer);
  * silently disable hardware zoom.
  */
 #if defined(SGI_FPS_COUNTER) || defined(SGI_GL_ZOOM)
-
-struct SDL_Renderer;
-extern void sgi_render_present(struct SDL_Renderer *renderer);
 
 #define SDL_RenderPresent(renderer) sgi_render_present(renderer)
 
@@ -307,16 +266,8 @@ extern void sgi_render_present(struct SDL_Renderer *renderer);
  */
 #ifdef SGI_AUDIO_RATE
 
-struct SDL_AudioSpec;
-/* `desired` is const in SDL's own prototype -- must match, or the declaration
-   this macro rewrites in SDL_audio.h conflicts with the one above. */
-extern unsigned int sgi_open_audio_device(const char *device, int iscapture,
-                                          const struct SDL_AudioSpec *desired,
-                                          struct SDL_AudioSpec *obtained,
-                                          int allowed_changes);
-
-#define SDL_OpenAudioDevice(device, iscapture, desired, obtained, allowed_changes) \
-	sgi_open_audio_device(device, iscapture, desired, obtained, allowed_changes)
+#define SDL_OpenAudioDeviceStream(device, spec, callback, userdata) \
+	sgi_open_audio_device_stream(device, spec, callback, userdata)
 
 #endif /* SGI_AUDIO_RATE */
 

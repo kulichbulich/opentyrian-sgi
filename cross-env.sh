@@ -19,8 +19,8 @@
 # <SGI_ROOT>/Game/opentyrian-sgi. Override either variable from the environment
 # if the layout differs:
 #
-#   TOOL=/opt/cross/irix-gcc65n32 ./build-sdl2.sh
-#   SGI_ROOT=/srv/sgi ./build-sdl2.sh
+#   TOOL=/opt/cross/irix-gcc65n32 ./build-sdl3.sh
+#   SGI_ROOT=/srv/sgi ./build-sdl3.sh
 : "${SGI_ROOT:=$(cd "${PROJECT_ROOT}/../.." 2>/dev/null && pwd)}"
 : "${TOOL:=${SGI_ROOT}/SGI_GCC/irix-gcc/irix-gcc65n32-cross}"
 
@@ -65,17 +65,20 @@ export LDFLAGS="${ABIFLAGS} -L${USRROOT}/lib32 -Wl,-rpath-link,${USRROOT}/lib32"
 # --- autoconf host triplet (matches the tool prefix) -------------------------
 export HOST_TRIPLET="mips-sgi-irix6n32"
 
+# Parallel jobs of the SDL builds.
+: "${JOBS:=8}"
+
 # --- Project layout -----------------------------------------------------------
-# lib/    -> final build artifacts consumed by the game build (staged SDL2 + SDL2_net)
+# lib/    -> final build artifacts consumed by the game build (staged SDL3 + SDL3_net)
 # build/  -> all intermediate/auxiliary build trees (disposable working copies,
 #            vendored sources, object files) -- never a final deliverable
 # data/   -> game data files staged on the host, ready to deploy to the VM
-export SDL2_STAGE="${PROJECT_ROOT}/lib"
+export SDL_STAGE="${PROJECT_ROOT}/lib"
 export BUILD_ROOT="${PROJECT_ROOT}/build"
 export DATA_DIR="${PROJECT_ROOT}/data"
 
 echo "[cross-env] CC=${CC}"
 echo "[cross-env] OPT_FLAGS=${OPT_FLAGS}"
 echo "[cross-env] SYSROOT=${USRROOT}"
-echo "[cross-env] SDL2_STAGE (lib/)=${SDL2_STAGE}"
+echo "[cross-env] SDL_STAGE (lib/)=${SDL_STAGE}"
 echo "[cross-env] BUILD_ROOT (build/)=${BUILD_ROOT}"

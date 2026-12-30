@@ -1,15 +1,15 @@
 /*
  * compat/sgi_modeswitch.c -- fullscreen in a lower video mode (--modeswitch).
  *
- * The game only ever asks SDL for SDL_WINDOW_FULLSCREEN_DESKTOP, which keeps
- * the desktop's resolution: at 2x the picture is 640x400 in the middle of a
+ * The game only ever asks SDL for fullscreen without a mode, which keeps the
+ * desktop's resolution: at 2x the picture is 640x400 in the middle of a
  * 1280x1024 screen. With --modeswitch this wrapper asks for a real mode change
  * instead, to the smallest video format the picture fits in, so the monitor does
  * some of the enlarging and the game draws no more than before. How much that
  * gains is up to the graphics: Newport (Indy, Indigo2 XL) has nothing below
  * 1024x768 that is not interlaced.
  *
- * The switch itself is SDL's (SDL-CHANGES.md A9, through the X server's
+ * The switch itself is SDL's (SDL_X11_SGIVC, through the X server's
  * SGI-VIDEO-CONTROL extension). What is decided here is which mode, and that
  * the desktop gets its own back.
  *
@@ -26,7 +26,7 @@
 
 #include <limits.h>
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include <X11/Xlib.h>
 #include <X11/extensions/XSGIvc.h>
@@ -47,7 +47,7 @@
 /* Same contract as in sgi_sdl_hooks.c: stdout, flushed per line. */
 #define sgi_report(...) do { printf(__VA_ARGS__); fflush(stdout); } while (0)
 
-static SDL_bool enabled;
+static bool enabled;
 
 /*
  * Putting the desktop's video format back, whatever happens to the game.
@@ -82,35 +82,35 @@ static load_format_fn load_format;
 
 /* The format channel 0 is showing; false when the server cannot say. SDL uses
    the first active channel, which is this one on anything with one head. */
-static SDL_bool current_format(char *name, size_t size)
+static bool current_format(char *name, size_t size)
 {
 	Display *const display = XOpenDisplay(NULL);
 	XSGIvcChannelInfo *info = NULL;
 	int opcode, event, error;
-	SDL_bool ok = SDL_FALSE;
+	bool ok = false;
 
 	if (display == NULL)
-		return SDL_FALSE;
+		return false;
 
 	if (XQueryExtension(display, XSGIVC_PROTOCOL_NAME, &opcode, &event, &error) &&
 	    query_channel(display, DefaultScreen(display), 0, &info) && info != NULL)
 	{
 		SDL_strlcpy(name, info->vfinfo.name, size);
-		ok = name[0] != '\0' ? SDL_TRUE : SDL_FALSE;
+		ok = name[0] != '\0';
 		XFree(info);
 	}
 	XCloseDisplay(display);
 	return ok;
 }
 
-static SDL_bool load_library(void)
+static bool load_library(void)
 {
 	void *const lib = dlopen("libXsgivc.so", RTLD_LAZY);
 	if (lib == NULL)
-		return SDL_FALSE;
+		return false;
 	query_channel = (query_channel_fn)dlsym(lib, "XSGIvcQueryChannelInfo");
 	load_format = (load_format_fn)dlsym(lib, "XSGIvcLoadVideoFormatByName");
-	return (query_channel != NULL && load_format != NULL) ? SDL_TRUE : SDL_FALSE;
+	return (query_channel != NULL && load_format != NULL);
 }
 
 static void restore(const char *original)
@@ -170,14 +170,14 @@ static void wait_and_restore(int game_alive_fd, const char *program, const char 
 	restore(original);
 }
 
-static SDL_bool start_restorer(const char *program)
+static bool start_restorer(const char *program)
 {
 	char original[XSGIVC_FORMATNAME_MAX];
 	int fds[2];
 
 	if (!load_library() || !current_format(original, sizeof(original)) ||
 	    pipe(fds) != 0)
-		return SDL_FALSE;
+		return false;
 
 	const pid_t pid = fork();
 	if (pid == 0)
@@ -191,12 +191,12 @@ static SDL_bool start_restorer(const char *program)
 	if (pid < 0)
 	{
 		close(fds[1]);
-		return SDL_FALSE;
+		return false;
 	}
 
 	/* fds[1] stays open on purpose: it is the signal. */
 	fcntl(fds[1], F_SETFD, FD_CLOEXEC);
-	return SDL_TRUE;
+	return true;
 }
 
 void sgi_modeswitch_enable(const char *program)
@@ -210,7 +210,7 @@ void sgi_modeswitch_enable(const char *program)
 		           " mode control\n");
 		return;
 	}
-	enabled = SDL_TRUE;
+	enabled = true;
 }
 
 /*
@@ -218,72 +218,79 @@ void sgi_modeswitch_enable(const char *program)
  * the refresh rate nearest 60 Hz -- the one a monitor is least likely to refuse,
  * and all MAX_FPS can use. False when nothing smaller than the desktop fits.
  */
-static SDL_bool pick_mode(int display, SDL_DisplayMode *best)
+static bool pick_mode(SDL_DisplayID display, SDL_DisplayMode *best)
 {
 	const int pic_w = (int)scalers[scaler].width;
 	const int pic_h = (int)scalers[scaler].height;
-	SDL_DisplayMode desktop;
-	SDL_bool found = SDL_FALSE;
+	const SDL_DisplayMode *const desktop = SDL_GetDesktopDisplayMode(display);
+	bool found = false;
+	int count = 0;
 
-	if (SDL_GetDesktopDisplayMode(display, &desktop) != 0)
-		return SDL_FALSE;
+	if (desktop == NULL)
+		return false;
 
-	const int count = SDL_GetNumDisplayModes(display);
+	SDL_DisplayMode **const modes = SDL_GetFullscreenDisplayModes(display, &count);
 	for (int i = 0; i < count; ++i)
 	{
-		SDL_DisplayMode mode;
+		const SDL_DisplayMode *const mode = modes[i];
 
-		if (SDL_GetDisplayMode(display, i, &mode) != 0 ||
-		    mode.w < pic_w || mode.h < pic_h ||
-		    mode.w * mode.h >= desktop.w * desktop.h)
+		if (mode->w < pic_w || mode->h < pic_h ||
+		    mode->w * mode->h >= desktop->w * desktop->h)
 			continue;
 
 		if (found)
 		{
-			const int area = mode.w * mode.h, best_area = best->w * best->h;
+			const int area = mode->w * mode->h, best_area = best->w * best->h;
 
 			if (area > best_area ||
 			    (area == best_area &&
-			     abs(mode.refresh_rate - 60) >= abs(best->refresh_rate - 60)))
+			     SDL_fabsf(mode->refresh_rate - 60) >= SDL_fabsf(best->refresh_rate - 60)))
 				continue;
 		}
 
-		*best = mode;
-		found = SDL_TRUE;
+		*best = *mode;
+		found = true;
 	}
 
+	SDL_free(modes);
 	return found;
 }
 
-int sgi_set_window_fullscreen(SDL_Window *window, Uint32 flags)
+/* Fullscreen in the desktop's own mode, which is what the game asks for. */
+static bool desktop_fullscreen(SDL_Window *window)
 {
-	if (!enabled || flags != SDL_WINDOW_FULLSCREEN_DESKTOP)
-		return SDL_SetWindowFullscreen(window, flags);
+	SDL_SetWindowFullscreenMode(window, NULL);
+	return SDL_SetWindowFullscreen(window, true);
+}
 
-	const int display = SDL_GetWindowDisplayIndex(window);
+bool sgi_set_window_fullscreen(SDL_Window *window, bool fullscreen)
+{
+	if (!enabled || !fullscreen)
+		return SDL_SetWindowFullscreen(window, fullscreen);
+
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
 	SDL_DisplayMode mode;
 
-	if (display < 0 || !pick_mode(display, &mode))
+	if (!pick_mode(display, &mode))
 	{
-		sgi_report("video: --modeswitch: no smaller mode fits %dx%d (%d known),"
+		sgi_report("video: --modeswitch: no smaller mode fits %dx%d,"
 		           " using the desktop's\n",
-		        (int)scalers[scaler].width, (int)scalers[scaler].height,
-		        display < 0 ? 0 : SDL_GetNumDisplayModes(display));
-		return SDL_SetWindowFullscreen(window, flags);
+		        (int)scalers[scaler].width, (int)scalers[scaler].height);
+		return desktop_fullscreen(window);
 	}
 
-	sgi_report("video: --modeswitch: %dx%d @ %d Hz for a %dx%d picture\n",
+	sgi_report("video: --modeswitch: %dx%d @ %.0f Hz for a %dx%d picture\n",
 	        mode.w, mode.h, mode.refresh_rate,
 	        (int)scalers[scaler].width, (int)scalers[scaler].height);
 
-	if (SDL_SetWindowDisplayMode(window, &mode) == 0 &&
-	    SDL_SetWindowFullscreen(window, SDL_WINDOW_FULLSCREEN) == 0)
-		return 0;
+	if (SDL_SetWindowFullscreenMode(window, &mode) &&
+	    SDL_SetWindowFullscreen(window, true))
+		return true;
 
 	sgi_report("video: --modeswitch: failed (%s), using the desktop's mode\n",
 	        SDL_GetError());
-	SDL_SetWindowFullscreen(window, 0);
-	return SDL_SetWindowFullscreen(window, flags);
+	SDL_SetWindowFullscreen(window, false);
+	return desktop_fullscreen(window);
 }
 
 /*
@@ -298,21 +305,22 @@ void sgi_modeswitch_scaler_changed(SDL_Window *window)
 
 	/* Before the first SDL_ShowWindow() there is no mode set yet; showing the
 	   window applies the one reinit_fullscreen() has already asked for. */
-	const Uint32 flags = SDL_GetWindowFlags(window);
-	if (!(flags & SDL_WINDOW_FULLSCREEN) || !(flags & SDL_WINDOW_SHOWN))
+	const SDL_WindowFlags flags = SDL_GetWindowFlags(window);
+	if (!(flags & SDL_WINDOW_FULLSCREEN) || (flags & SDL_WINDOW_HIDDEN))
 		return;
 
-	const int display = SDL_GetWindowDisplayIndex(window);
-	SDL_DisplayMode now, want;
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+	const SDL_DisplayMode *const now = SDL_GetCurrentDisplayMode(display);
+	const SDL_DisplayMode *const desktop = SDL_GetDesktopDisplayMode(display);
+	SDL_DisplayMode want;
 
-	if (display < 0 || SDL_GetCurrentDisplayMode(display, &now) != 0)
+	if (now == NULL || desktop == NULL)
 		return;
-	if (!pick_mode(display, &want) &&
-	    SDL_GetDesktopDisplayMode(display, &want) != 0)
-		return;
-	if (want.w == now.w && want.h == now.h)
+	if (!pick_mode(display, &want))
+		want = *desktop;
+	if (want.w == now->w && want.h == now->h)
 		return;
 
-	SDL_SetWindowFullscreen(window, 0);
-	sgi_set_window_fullscreen(window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+	SDL_SetWindowFullscreen(window, false);
+	sgi_set_window_fullscreen(window, true);
 }

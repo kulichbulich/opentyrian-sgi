@@ -26,7 +26,7 @@ LDFLAGS  = -mabi=n32 -L$(SYSROOT)/lib32 -Wl,--allow-shlib-undefined
 
 # libGL.so already pulls in libGLcore.so (readelf -d confirms), so -lGL is
 # enough for the OpenGL entry points even though they live in the other file.
-TARGETS  = $(OUTDIR)/zoom_irisgl $(OUTDIR)/zoom_gl $(OUTDIR)/zoom_sdlorder
+TARGETS  = $(OUTDIR)/zoom_irisgl $(OUTDIR)/zoom_gl
 
 .PHONY: all clean deploy
 all: $(TARGETS)
@@ -51,7 +51,8 @@ deploy: all
 	@echo "to push, or copy them to the target the same way as the game."
 
 # The one spike that DOES link SDL: it exists to reproduce the game's
-# initialisation order, so it has to be built the way the game is.
+# initialisation order, so it has to be built the way the game is. It is written
+# for SDL2 and needs the lib/ of release 1.1, so `all` leaves it out.
 $(OUTDIR)/zoom_sdlorder: zoom_sdlorder.c | $(OUTDIR)
 	$(CC) $(CPPFLAGS) -I$(PROJECT_ROOT)/lib/include -I$(PROJECT_ROOT)/lib/include/SDL2 \
 	    -D_REENTRANT $(CFLAGS) $(LDFLAGS) -L$(PROJECT_ROOT)/lib/lib -o $@ $< \

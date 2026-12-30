@@ -1,5 +1,10 @@
 # Changes made to SDL2 (`external/sdl2-irix`)
 
+> **This describes the port up to release 1.1, which used SDL 2.0.14.** Since
+> 2026-12-30 it uses SDL3; `external/sdl2-irix`, `external/sdl2_net` and the
+> `build-sdl2*.sh` scripts are gone (they are in the tag `1.1`). What was changed
+> in SDL3 is in `external/SDL/docs/README-irix.md` and its commits.
+
 Every modification this port relies on in SDL2, and why it exists.
 
 **Why this file exists.** The changes themselves live in the
@@ -680,4 +685,4 @@ no tool will hand you.
 
 All of A2, A4 and A5 are **generic X11-backend bugs**, not IRIX-specific, and are
 candidates for upstream once the diagnostics in section B are stripped.
-`make sdl-patches` produces the `format-patch` series for sending them.
+In release 1.1, `make sdl-patches` produces the `format-patch` series for sending them.

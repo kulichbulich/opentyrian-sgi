@@ -34,7 +34,7 @@
  * keeps the two knobs independent, which matters more.
  */
 
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 #include "opentyr.h"
 #include "video.h"
