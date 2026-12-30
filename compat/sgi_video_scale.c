@@ -82,15 +82,24 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 	dst_width = dst_texture->w;
 	dst_height = dst_texture->h;
 
-	const int height = vga_height,
-	          width  = vga_width,
-	          scale  = dst_width / width;
+	const int scale = dst_width / vga_width;
+
+	/* The texture takes the whole picture. A window can be smaller than that,
+	   see sgi_visible_picture(). */
+	SDL_Rect part = { 0, 0, vga_width, vga_height }, place;
+
+	if (sgi_direct_surface_active())
+		sgi_visible_picture(&part, &place);
+
+	const int height = part.h,
+	          width  = part.w;
 
 	if (!sgi_lock_texture(dst_texture, NULL, &tmp_ptr, &dst_pitch))
 		return;
 
-	const Uint8 *src = src_surface->pixels;
 	const int src_pitch = src_surface->pitch;
+	const Uint8 *src = (const Uint8 *)src_surface->pixels
+	                 + part.y * src_pitch + part.x;
 	Uint8 *dst = tmp_ptr;
 
 	/* 8-bit palette output: `dst` is the window surface itself (sgi_lock_texture
@@ -288,7 +297,7 @@ void nn_32(SDL_Surface *src_surface, SDL_Texture *dst_texture)
 
 			for (int z = scale; z > 1; z--)
 			{
-				memcpy(dst, row, (size_t)dst_width * 4);
+				memcpy(dst, row, (size_t)width * scale * 4);
 				dst += dst_pitch;
 			}
 		}

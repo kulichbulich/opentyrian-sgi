@@ -348,7 +348,7 @@ ifeq ($(VERSION_BANNER),1)
 CPPFLAGS  += -DSGI_VERSION_BANNER
 endif
 
-# Nothing reads this; it is here so that toggling TRIM_SCALERS shows up in
+# compat/sgi_sdl_hooks.c reads this, and it makes toggling TRIM_SCALERS show up in
 # .build-flags. The -D that does the work is per-object (video_scale.o only), and
 # per-object flags are not in the stamp -- so without this line `make
 # TRIM_SCALERS=0` would relink a stale video_scale.o against the trimmed table

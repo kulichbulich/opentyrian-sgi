@@ -29,11 +29,10 @@
  *    which native_texture_format() already made the window's own. On an O2's
  *    24-bit desktop that is the XRGB8888 case; there is no conversion left to do,
  *    only a copy to avoid.
- *  - The picture lands at the surface origin and covers it exactly
- *    (SCALE_CENTER, window sized to the scaler). Writing the surface ignores
- *    the dst_rect SDL_RenderTexture would honour, so anything letterboxed or
- *    scaled must fall back. The player can change both from the menu mid-run,
- *    hence a live check rather than something cached at startup.
+ *  - The picture keeps its size (SCALE_CENTER). Writing the surface ignores the
+ *    dst_rect SDL_RenderTexture would honour, so anything stretched must fall
+ *    back. A window of another size than the picture is fine in either
+ *    direction, see sgi_visible_picture().
  *  - SGI_SKIP_REDUNDANT_CLEAR is compiled in. This one is not a property of the
  *    display: scale_and_flip() runs the scaler *before* SDL_RenderClear, so
  *    without that hook to skip it the clear would wipe the frame the scaler
@@ -43,6 +42,10 @@
  *    black window.
  */
 bool sgi_direct_surface_active(void);
+
+/* The part of the picture the window shows: src in game pixels, dst in the
+   window. Ask only while sgi_direct_surface_active(). */
+void sgi_visible_picture(SDL_Rect *src, SDL_Rect *dst);
 
 /*
  * The indexed sub-case of the above: the surface is INDEX8, so the scaler must

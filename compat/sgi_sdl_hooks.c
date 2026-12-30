@@ -260,20 +260,10 @@ SDL_Texture *sgi_create_native_texture(SDL_Renderer *renderer, SDL_PixelFormat f
  * scaler may write into it directly, NULL when the texture path has to stand.
  * See compat/sgi_hooks.h for what each condition is protecting against.
  *
- * On success *out_x / *out_y receive the top-left corner the picture goes to,
- * which is (0,0) whenever the window is exactly the scaler's size and the
- * centring offset when it is larger -- fullscreen being the case that matters,
- * where the window is the whole desktop and the picture sits in the middle of
- * it with black borders. Either may be NULL if the caller only wants the
- * yes/no answer.
+ * Where the picture goes is sgi_visible_picture()'s business, below.
  */
-static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
+static SDL_Surface *direct_surface_target(void)
 {
-	if (out_x != NULL)
-		*out_x = 0;
-	if (out_y != NULL)
-		*out_y = 0;
-
 #ifndef SGI_SKIP_REDUNDANT_CLEAR
 	/* scale_and_flip() clears *after* running the scaler, so without the hook
 	   that skips it there is nothing to write into that survives to the
@@ -304,41 +294,65 @@ static SDL_Surface *direct_surface_target(int *out_x, int *out_y)
 	     main_window_tex_format->format != target->format))
 		return NULL;
 
-	/* The window has to be at least the picture, because writing the surface
-	   ignores the dst_rect SDL_RenderTexture would have honoured -- and the only
-	   dst_rect this can reproduce is SCALE_CENTER's, which is the picture at
-	   its own size, centred. A smaller window means SDL would have clipped;
-	   any other scaling mode means it would have stretched. Both fall back.
-
-	   The window is exactly the scaler's size whenever the game is windowed
-	   (init_scaler resizes it) and the whole desktop when it is fullscreen, so
-	   in practice this is the offset==0 case plus the letterboxed one. */
+#if !defined(SGI_FAST_NN_SCALER) || !defined(SGI_TRIM_SCALERS)
+	/* The stock scalers always write the whole picture. Only nn_32() in
+	   compat/sgi_video_scale.c leaves out what a smaller window cannot show. */
 	int window_w = 0, window_h = 0;
 	SDL_GetWindowSize(main_window, &window_w, &window_h);
 
 	if (window_w < (int)scalers[scaler].width ||
 	    window_h < (int)scalers[scaler].height)
 		return NULL;
-
-	/* The same arithmetic calc_dst_render_rect() does for SCALE_CENTER, so the
-	   picture lands where SDL_RenderTexture would have put it. */
-	if (out_x != NULL)
-		*out_x = (window_w - (int)scalers[scaler].width) / 2;
-	if (out_y != NULL)
-		*out_y = (window_h - (int)scalers[scaler].height) / 2;
+#endif
 
 	return target;
 #endif
 }
 
+static void visible_axis(int window, int pixels, int scale,
+                         int *first, int *count, int *position)
+{
+	/* The same arithmetic calc_dst_render_rect() does for SCALE_CENTER, so the
+	   picture lands where SDL_RenderTexture would have put it. */
+	const int start = (window - pixels * scale) / 2;
+	const int hidden = (start < 0) ? (scale - 1 - start) / scale : 0;
+
+	*first = hidden;
+	*position = start + hidden * scale;
+	*count = SDL_clamp((window - *position) / scale, 0, pixels - hidden);
+}
+
+/*
+ * The part of the picture that the window shows, in game pixels (src) and in
+ * window pixels (dst).
+ *
+ * All of it, in nearly every case: a window has the scaler's size, and in
+ * fullscreen it is the whole desktop with the picture in the middle. But 4Dwm
+ * makes no window wider than the screen less its own frame, so 4x on a
+ * 1280x1024 desktop is a 1264x800 window for a 1280x800 picture. Two game
+ * pixels at either side are cut off then. Whole ones only: a window of some
+ * other size keeps a black edge narrower than a game pixel.
+ */
+void sgi_visible_picture(SDL_Rect *src, SDL_Rect *dst)
+{
+	const int scale = (int)scalers[scaler].width / vga_width;
+	int window_w = 0, window_h = 0;
+
+	SDL_GetWindowSize(main_window, &window_w, &window_h);
+	visible_axis(window_w, vga_width, scale, &src->x, &src->w, &dst->x);
+	visible_axis(window_h, vga_height, scale, &src->y, &src->h, &dst->y);
+	dst->w = src->w * scale;
+	dst->h = src->h * scale;
+}
+
 bool sgi_direct_surface_active(void)
 {
-	return direct_surface_target(NULL, NULL) != NULL;
+	return direct_surface_target() != NULL;
 }
 
 bool sgi_palette_direct_active(void)
 {
-	SDL_Surface *const target = direct_surface_target(NULL, NULL);
+	SDL_Surface *const target = direct_surface_target();
 
 	return (target != NULL &&
 	        target->format == SDL_PIXELFORMAT_INDEX8)
@@ -348,18 +362,23 @@ bool sgi_palette_direct_active(void)
 bool sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
                       void **pixels, int *pitch)
 {
-	int x0 = 0, y0 = 0;
-	SDL_Surface *const target = direct_surface_target(&x0, &y0);
+	SDL_Surface *const target = direct_surface_target();
 
 	if (target != NULL)
 	{
+		SDL_Rect src, dst;
+
+		sgi_visible_picture(&src, &dst);
+
 		/* The surface's own pitch, not width*bpp: X11 pads scanlines, and every
 		   scaler takes the pitch from here rather than assuming one. Offsetting
 		   the base pointer is all a letterboxed picture needs -- the scaler
-		   walks rows by that same pitch, so it stays inside its rectangle. */
+		   walks rows by that same pitch, so it stays inside its rectangle.
+		   When the window is smaller than the picture, this is where the first
+		   visible pixel goes, and nn_32() leaves out the others. */
 		*pixels = (Uint8 *)target->pixels
-		        + (size_t)y0 * (size_t)target->pitch
-		        + (size_t)x0 * SDL_BYTESPERPIXEL(target->format);
+		        + (size_t)dst.y * (size_t)target->pitch
+		        + (size_t)dst.x * SDL_BYTESPERPIXEL(target->format);
 		*pitch = target->pitch;
 		return true;
 	}
@@ -370,7 +389,7 @@ bool sgi_lock_texture(SDL_Texture *texture, const SDL_Rect *rect,
 void sgi_unlock_texture(SDL_Texture *texture)
 {
 	/* Nothing was locked in the direct case, so there is nothing to unlock. */
-	if (direct_surface_target(NULL, NULL) != NULL)
+	if (direct_surface_target() != NULL)
 		return;
 
 	SDL_UnlockTexture(texture);
@@ -422,7 +441,7 @@ bool sgi_render_texture(SDL_Renderer *renderer, SDL_Texture *texture,
 	if (sgi_glzoom_active())
 		return true;
 
-	SDL_Surface *const target = direct_surface_target(NULL, NULL);
+	SDL_Surface *const target = direct_surface_target();
 
 	if (target != NULL)
 	{
@@ -456,8 +475,10 @@ bool sgi_render_texture(SDL_Renderer *renderer, SDL_Texture *texture,
  */
 static int last_win_w = -1, last_win_h = -1, last_pic_w = -1, last_pic_h = -1;
 
-static void repaint_borders(SDL_Surface *target, int x0, int y0)
+static void repaint_borders(SDL_Surface *target)
 {
+	SDL_Rect src, dst;
+
 	const int pic_w = (int)scalers[scaler].width;
 	const int pic_h = (int)scalers[scaler].height;
 	const int win_w = target->w;
@@ -472,14 +493,16 @@ static void repaint_borders(SDL_Surface *target, int x0, int y0)
 	last_pic_w = pic_w;
 	last_pic_h = pic_h;
 
-	if (win_w == pic_w && win_h == pic_h)
+	sgi_visible_picture(&src, &dst);
+
+	if (win_w == dst.w && win_h == dst.h)
 		return;   /* no border at all; nothing to paint, but now recorded */
 
 	const SDL_Rect borders[4] = {
-		{ 0,          0,          win_w,             y0            },  /* above */
-		{ 0,          y0 + pic_h, win_w,             win_h - y0 - pic_h },
-		{ 0,          y0,         x0,                pic_h         },  /* left  */
-		{ x0 + pic_w, y0,         win_w - x0 - pic_w, pic_h        },
+		{ 0,             0,             win_w,                 dst.y                 },  /* above */
+		{ 0,             dst.y + dst.h, win_w,                 win_h - dst.y - dst.h },
+		{ 0,             dst.y,         dst.x,                 dst.h                 },  /* left  */
+		{ dst.x + dst.w, dst.y,         win_w - dst.x - dst.w, dst.h                 },
 	};
 
 	/* Index 0 on the indexed display, and not via SDL_MapRGB: that would search
@@ -522,12 +545,11 @@ bool sgi_render_clear(SDL_Renderer *renderer)
 
 	if (initial_clear_done)
 	{
-		int x0 = 0, y0 = 0;
-		SDL_Surface *const target = direct_surface_target(&x0, &y0);
+		SDL_Surface *const target = direct_surface_target();
 
 		if (target != NULL)
 		{
-			repaint_borders(target, x0, y0);
+			repaint_borders(target);
 			return true;
 		}
 	}
@@ -636,19 +658,18 @@ static void report_geometry(void)
 		}
 	}
 
-	int x0 = 0, y0 = 0;
+	int x0 = (win_w - pic_w) / 2, y0 = (win_h - pic_h) / 2;
 	const char *path;
 
 	if (sgi_glzoom_active())
-		path = "gl-zoom";
-	else if (direct_surface_target(&x0, &y0) != NULL)
+	{
+		path = "gl-zoom";   /* its own line has the place */
+		x0 = y0 = 0;
+	}
+	else if (direct_surface_target() != NULL)
 		path = sgi_palette_direct_active() ? "direct 8-bit" : "direct 32-bit";
 	else
-	{
 		path = "texture + RenderTexture";
-		x0 = (win_w - pic_w) / 2;
-		y0 = (win_h - pic_h) / 2;
-	}
 
 	/* The watch loop above runs for a second after every change; only the
 	   change itself and anything that goes wrong during it are worth a line. */

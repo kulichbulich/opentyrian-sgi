@@ -1249,14 +1249,21 @@ which is the only thing that transfers to real hardware. The gain at 4x (3.1×) 
 larger than at 2x because the byte traffic it removes scales with the pixel count.
 
 **Runtime fallback.** `sgi_palette_direct_active()` (`compat/sgi_hooks.h`) requires
-the window surface to actually be INDEX8 **and** `scaling_mode == SCALE_CENTER`
-with the window at least the scaler's size — writing into the surface ignores the
-`dst_rect` that `SDL_RenderCopy` would have honoured, and the only one this can
-reproduce is Center's. Any other case falls back to
+the window surface to actually be INDEX8 **and** `scaling_mode == SCALE_CENTER` —
+writing into the surface ignores the `dst_rect` that `SDL_RenderCopy` would have
+honoured, and the only one this can reproduce is Center's. Any other case falls back to
 the stock 32-bit path automatically, so the same binary is safe on a 24-bit
 desktop; it simply behaves like the stock build. **This is why there is no build
 switch:** the target hardware is indexed and the test emulator is not, and a
 compile-time choice would mean shipping the wrong binary to one of them.
+
+**A window smaller than the picture is cropped, not given up on.** 4Dwm turns 4x on
+a 1280x1024 desktop into a 1264x800 window. SDL2 never noticed and kept saying 1280;
+SDL3 reports the real size, and the old condition "window at least the picture" then
+sent 4x to the fallback: 5 instead of 39 fps on the emulated Indy, in the wrong
+colours. `sgi_visible_picture()` now says which part fits, and `nn_32()` draws only
+that. It was tested in windows of 760 sizes at both depths. **When the SDL version
+changes, run every scaler on an 8-bit desktop, not only 2x.**
 
 **A larger window is handled by offsetting, not by giving up.** `sgi_lock_texture()`
 hands the scaler `pixels + y0*pitch + x0*Bpp`, and the scaler walks rows by that
