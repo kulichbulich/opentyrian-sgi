@@ -286,8 +286,8 @@ finishes.
 
 ```
 external/
-├── SDL/                  submodule -> our fork of SDL3, branch irix
-└── SDL_net/              submodule -> our fork of SDL3_net, branch irix
+├── SDL/                  submodule -> kulichbulich/SDL (SDL3), branch irix
+└── SDL_net/              submodule -> kulichbulich/SDL_net (SDL3_net), branch irix
 compat/                   IRIX shims, force-included into the game via -include
 opentyrian2000-master/    vendored game source; almost untouched, see below
 config/                   ready-made opentyrian.cfg variants for perf testing
@@ -308,8 +308,8 @@ calls redirected through wrappers with function-like macros. The edits in
 defaults to the 2x scaler; no macro could reach those.
 
 SDL could not be handled that way — some of its bugs are inside static
-functions no macro can reach — so it is a submodule pointing at our fork, one
-commit per fix.
+functions no macro can reach — so it is a submodule pointing at the fork
+[kulichbulich/SDL](https://github.com/kulichbulich/SDL/tree/irix), one commit per fix.
 
 ## Documentation
 

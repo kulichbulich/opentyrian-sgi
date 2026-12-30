@@ -41,7 +41,7 @@ still hold, the file names do not: SDL3 is a rewrite, and its IRIX support is
 described in `external/SDL/docs/README-irix.md`.
 
 **SDL3 and SDL3_net are submodules**, `external/SDL` and `external/SDL_net`, on
-branch `irix` of our forks. So `git log 8c8c0389b..irix` in the first one is the
+branch `irix` of kulichbulich/SDL and kulichbulich/SDL_net. So `git log 8c8c0389b..irix` in the first one is the
 authoritative answer to "what did we change", and a rebase reports conflicts
 instead of silently dropping work.
 
@@ -181,10 +181,10 @@ Everything needed lives inside this repository. Nothing outside it is read at
 build time except the cross toolchain itself:
 
 ```
-external/SDL/              # SUBMODULE -> our fork of SDL3, branch irix. It has a
+external/SDL/              # SUBMODULE -> kulichbulich/SDL, branch irix. It has a
                             # submodule of its own, mips-pseudo-simd, whose header
                             # compat/ uses as well
-external/SDL_net/          # SUBMODULE -> our fork of SDL3_net, branch irix
+external/SDL_net/          # SUBMODULE -> kulichbulich/SDL_net, branch irix
 cross-env.sh              # toolchain + path config, sourced by the two SDL scripts
 opt-flags.sh              # the optimisation flags for a given compiler, one place
                             # for all three stages -- see "Optimisation flags"
@@ -298,7 +298,7 @@ in one go.
 
 ## Where the SDL changes live
 
-`external/SDL` is a submodule on branch `irix` of our fork, over upstream
+`external/SDL` is a submodule on branch `irix` of kulichbulich/SDL, over upstream
 `8c8c0389b` (SDL 3.5.0 in development):
 
 | commit | what |
@@ -323,7 +323,7 @@ same drift is a rebase conflict.
 
 ### Why things are shaped this way (condensed from PORTING.md §0)
 
-- **SDL provider**: our fork of SDL3. Its dmedia sound comes from the IRIX port of
+- **SDL provider**: kulichbulich/SDL, a fork of SDL3. Its dmedia sound comes from the IRIX port of
   SDL 2.0.14 by IRIXNet-Development, which this project used up to release 1.1.
 - **OpenGL disabled**: GLEW isn't in the sysroot; the game renders via SDL's software
   renderer instead. This is about *upstream's* GL renderer only — the sysroot does

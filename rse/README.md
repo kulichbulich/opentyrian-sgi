@@ -53,8 +53,8 @@ in `~/.config/opentyrian2000`.
 
 ## Why it is built this way
 
-- **SDL2 and SDL_net are linked statically.** The game needs the changes in our
-  SDL2 fork, and SGUG's own SDL2 packages do not have them. The package neither
+- **SDL2 and SDL_net are linked statically.** The game needs the changes in
+  kulichbulich/sdl2-irix, and SGUG's own SDL2 packages do not have them. The package neither
   uses nor replaces those.
 - **IRIX's own X11, not SGUG's.** SGUG's compiler searches `/usr/sgug` first and
   its environment sets `LD_LIBRARYN32_PATH`, so the game could end up with SGUG's
