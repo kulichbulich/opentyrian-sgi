@@ -2,8 +2,8 @@
 # build-sdl3.sh -- Stage 1: cross-compile SDL3 for the SGI N32 target.
 #
 # Produces a static libSDL3.a + headers under $SDL_STAGE, which Stage 2 (the game
-# Makefile) links against. The sources are branch `irix` of kulichbulich/SDL; its
-# docs/README-irix.md says what was ported and how.
+# Makefile) links against. The sources are branch `SDL3-irix` of kulichbulich/SDL;
+# its docs/README-irix.md says what was ported and how.
 #
 # Backends in this build:
 #   video : x11      (8-bit palette windows and SGIvc display modes included)

@@ -41,7 +41,8 @@ still hold, the file names do not: SDL3 is a rewrite, and its IRIX support is
 described in `external/SDL/docs/README-irix.md`.
 
 **SDL3 and SDL3_net are submodules**, `external/SDL` and `external/SDL_net`, on
-branch `irix` of kulichbulich/SDL and kulichbulich/SDL_net. So `git log 8c8c0389b..irix` in the first one is the
+branch `SDL3-irix` of kulichbulich/SDL and branch `irix` of kulichbulich/SDL_net.
+So `git log 8c8c0389b..SDL3-irix` in the first one is the
 authoritative answer to "what did we change", and a rebase reports conflicts
 instead of silently dropping work.
 
@@ -181,7 +182,7 @@ Everything needed lives inside this repository. Nothing outside it is read at
 build time except the cross toolchain itself:
 
 ```
-external/SDL/              # SUBMODULE -> kulichbulich/SDL, branch irix. It has a
+external/SDL/              # SUBMODULE -> kulichbulich/SDL, branch SDL3-irix. It has a
                             # submodule of its own, mips-pseudo-simd, whose header
                             # compat/ uses as well
 external/SDL_net/          # SUBMODULE -> kulichbulich/SDL_net, branch irix
@@ -298,7 +299,7 @@ in one go.
 
 ## Where the SDL changes live
 
-`external/SDL` is a submodule on branch `irix` of kulichbulich/SDL, over upstream
+`external/SDL` is a submodule on branch `SDL3-irix` of kulichbulich/SDL, over upstream
 `8c8c0389b` (SDL 3.5.0 in development):
 
 | commit | what |

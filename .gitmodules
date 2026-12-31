@@ -1,7 +1,7 @@
 [submodule "external/SDL"]
 	path = external/SDL
 	url = https://github.com/kulichbulich/SDL.git
-	branch = irix
+	branch = SDL3-irix
 [submodule "external/SDL_net"]
 	path = external/SDL_net
 	url = https://github.com/kulichbulich/SDL_net.git
